@@ -1,0 +1,52 @@
+import SwiftUI
+
+@main
+struct UmuriApp: App {
+    @StateObject private var store = Store()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(store)
+                .environment(\.layoutDirection, .rightToLeft)
+                .preferredColorScheme(.dark)
+                .tint(DS.gold)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { store.reload() }
+                }
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var store: Store
+    @State private var tab = 0
+    @State private var showQuickAdd = false
+
+    var body: some View {
+        TabView(selection: $tab) {
+            HomeView(showQuickAdd: $showQuickAdd)
+                .tabItem { Label("الرئيسية", systemImage: "house.fill") }
+                .tag(0)
+            FinanceView()
+                .tabItem { Label("المالية", systemImage: "wallet.pass.fill") }
+                .tag(1)
+            MusterView()
+                .tabItem { Label("التحضير", systemImage: "shield.lefthalf.filled") }
+                .tag(2)
+            BotView()
+                .tabItem { Label("البوت", systemImage: "chart.xyaxis.line") }
+                .tag(3)
+            MoreView()
+                .tabItem { Label("المزيد", systemImage: "square.grid.2x2.fill") }
+                .tag(4)
+        }
+        .sheet(isPresented: $showQuickAdd) {
+            QuickAddView()
+                .environmentObject(store)
+                .environment(\.layoutDirection, .rightToLeft)
+                .preferredColorScheme(.dark)
+        }
+    }
+}

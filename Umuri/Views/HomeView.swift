@@ -1,0 +1,293 @@
+import SwiftUI
+
+struct HomeView: View {
+    @EnvironmentObject var store: Store
+    @Binding var showQuickAdd: Bool
+
+    private var data: AppData { store.data }
+    /// Thu(5)/Fri(6)/Sat(7): muster emphasis. Other days: finance emphasis.
+    private var musterMode: Bool {
+        Calendar.current.component(.weekday, from: Date()) >= 5
+    }
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        return h < 12 ? "صباح الخير" : "مساء الخير"
+    }
+    private var departureDate: Date {
+        let s = data.muster
+        return TimeFmt.nextSaturday(minutes: s.startMinutes)
+            .addingTimeInterval(-Double(s.travelMinutes + s.bufferMinutes) * 60)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    header
+                    if musterMode {
+                        musterCard
+                        financeCards
+                    } else {
+                        financeCards
+                        musterCard
+                    }
+                    quickActions
+                    tasksSection
+                    upcomingSection
+                }
+                .padding(16)
+            }
+            .screenBG()
+            .navigationTitle("أموري")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(greeting + "، عبدالعزيز")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(DS.beige)
+                Text(musterMode ? "وضع التحضير: ركّز على انطلاقك السبت"
+                                : "وضع الويكند: ماليتك وبوتك باختصار")
+                    .font(.subheadline)
+                    .foregroundStyle(DS.muted)
+            }
+            Spacer()
+            Button {
+                store.data.hideAmounts.toggle()
+            } label: {
+                Image(systemName: data.hideAmounts ? "eye.slash.fill" : "eye.fill")
+                    .foregroundStyle(DS.gold)
+                    .padding(10)
+                    .background(Circle().fill(DS.surface2))
+            }
+        }
+    }
+
+    private var financeCards: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("سقفك اليومي").font(.caption).foregroundStyle(DS.muted)
+                    Text(Money.fmt(data.dailyCap, hide: data.hideAmounts))
+                        .font(.system(.title, design: .rounded).weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(DS.riskColor(data.riskLevel))
+                    Text(data.riskLevel.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.riskColor(data.riskLevel))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("الرصيد الحر").font(.caption).foregroundStyle(DS.muted)
+                    Text(Money.fmt(data.freeBalance, hide: data.hideAmounts))
+                        .font(.system(.title, design: .rounded).weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(DS.beige)
+                    Text("باقي على الراتب \(data.daysToSalary()) يوم")
+                        .font(.caption)
+                        .foregroundStyle(DS.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+            }
+            if !data.setupDone {
+                EmptyState(icon: "wallet.pass",
+                           title: "ابدأ من قسم المالية",
+                           message: "حط رصيدك وراتبك ومحجوزاتك، ويحسب لك سقفك اليومي تلقائياً.")
+            }
+        }
+    }
+
+    private var musterCard: some View {
+        let s = data.muster
+        let departureMinutes = s.startMinutes - s.travelMinutes - s.bufferMinutes
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("تحضير السبت", systemImage: "shield.lefthalf.filled")
+                    .font(.headline).foregroundStyle(DS.beige)
+                Spacer()
+                Text(TimeFmt.hm(s.startMinutes))
+                    .font(.system(.headline, design: .rounded).weight(.bold))
+                    .monospacedDigit().foregroundStyle(DS.gold)
+            }
+            TimelineView(.periodic(from: Date(), by: 60)) { context in
+                HStack(spacing: 12) {
+                    StatBlock(label: "انطلاقك المثالي",
+                              value: TimeFmt.twelve(departureMinutes), color: DS.gold)
+                    StatBlock(label: "باقي على الانطلاق",
+                              value: TimeFmt.countdown(to: departureDate, from: context.date))
+                    StatBlock(label: "التحضير",
+                              value: TimeFmt.twelve(s.startMinutes))
+                }
+            }
+        }
+        .card()
+    }
+
+    private var quickActions: some View {
+        GoldButton(title: "إضافة سريعة", icon: "plus") { showQuickAdd = true }
+    }
+
+    private var tasksSection: some View {
+        let today = data.tasks.filter {
+            Calendar.current.isDateInToday($0.date) && !$0.isNote
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "مهام اليوم")
+            if today.isEmpty {
+                EmptyState(icon: "checkmark.circle",
+                           title: "ما عندك مهام اليوم",
+                           message: "أضف مهمة من زر الإضافة السريعة.")
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(today) { task in
+                        HStack(spacing: 12) {
+                            Button {
+                                Haptics.tap()
+                                if let i = store.data.tasks.firstIndex(where: { $0.id == task.id }) {
+                                    store.data.tasks[i].done.toggle()
+                                }
+                            } label: {
+                                Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(task.done ? DS.emerald : DS.muted)
+                                    .font(.title3)
+                            }
+                            Text(task.title)
+                                .foregroundStyle(task.done ? DS.muted : DS.beige)
+                                .strikethrough(task.done)
+                            Spacer()
+                        }
+                        .padding(.vertical, 10)
+                        if task.id != today.last?.id { Divider().overlay(DS.line) }
+                    }
+                }
+                .card(padding: 14)
+            }
+        }
+    }
+
+    private var upcomingSection: some View {
+        var items: [(String, String, String)] = []
+        items.append(("الراتب", "يوم \(data.salaryDay) · بعد \(data.daysToSalary()) يوم", "banknote"))
+        for debt in data.debts where !debt.isCompleted && debt.installment > 0 {
+            items.append(("قسط \(debt.name)",
+                          "\(Money.fmt(debt.installment, hide: data.hideAmounts)) · يوم \(debt.dueDay)",
+                          "creditcard"))
+        }
+        for r in data.reservations where !r.spent {
+            items.append((r.title, Money.fmt(r.amount, hide: data.hideAmounts), "lock.fill"))
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "القادم عليك")
+            VStack(spacing: 0) {
+                ForEach(Array(items.prefix(6).enumerated()), id: \.offset) { pair in
+                    HStack(spacing: 12) {
+                        Image(systemName: pair.element.2)
+                            .foregroundStyle(DS.gold)
+                            .frame(width: 28)
+                        Text(pair.element.0).foregroundStyle(DS.beige)
+                        Spacer()
+                        Text(pair.element.1)
+                            .font(.subheadline).monospacedDigit()
+                            .foregroundStyle(DS.muted)
+                    }
+                    .padding(.vertical, 10)
+                    if pair.offset < min(items.count, 6) - 1 { Divider().overlay(DS.line) }
+                }
+            }
+            .card(padding: 14)
+        }
+    }
+}
+
+// MARK: - Quick add
+
+struct QuickAddView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    @State private var kind = 0   // 0 expense, 1 income, 2 task, 3 note
+    @State private var title = ""
+    @State private var amount: Double = 0
+    @State private var category = "عام"
+
+    private let categories = ["عام", "بنزين ومواصلات", "مقصف ومطاعم", "خدمات",
+                              "محجوزات", "ديون وأقساط", "تسوق"]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Picker("النوع", selection: $kind) {
+                        Text("مصروف").tag(0)
+                        Text("إيداع").tag(1)
+                        Text("مهمة").tag(2)
+                        Text("ملاحظة").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(kind >= 2 ? "النص" : "الوصف").font(.caption).foregroundStyle(DS.muted)
+                        TextField(kind == 0 ? "مثال: قهوة" : "اكتب هنا", text: $title)
+                            .foregroundStyle(DS.beige)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    }
+
+                    if kind < 2 {
+                        AmountField(label: "المبلغ بالريال", value: $amount)
+                        if kind == 0 {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("الفئة").font(.caption).foregroundStyle(DS.muted)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(categories, id: \.self) { c in
+                                            Chip(title: c, selected: category == c) { category = c }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    GoldButton(title: "حفظ", icon: "checkmark") { save() }
+                }
+                .padding(16)
+            }
+            .screenBG()
+            .navigationTitle("إضافة سريعة")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("إلغاء") { dismiss() }.foregroundStyle(DS.gold)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        let clean = title.trimmingCharacters(in: .whitespaces)
+        switch kind {
+        case 0:
+            guard amount > 0 else { return }
+            store.addExpense(amount: amount,
+                             title: clean.isEmpty ? "مصروف" : clean,
+                             category: category)
+        case 1:
+            guard amount > 0 else { return }
+            store.addIncome(amount: amount, title: clean.isEmpty ? "إيداع" : clean)
+        case 2:
+            guard !clean.isEmpty else { return }
+            store.data.tasks.append(TaskItem(title: clean))
+        default:
+            guard !clean.isEmpty else { return }
+            store.data.tasks.append(TaskItem(title: clean, isNote: true))
+        }
+        Haptics.success()
+        dismiss()
+    }
+}

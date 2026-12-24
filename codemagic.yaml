@@ -1,0 +1,38 @@
+workflows:
+  umuri-ipa:
+    name: Umuri unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Decode app icon
+        script: |
+          mkdir -p Umuri/Assets.xcassets/AppIcon.appiconset
+          base64 -D -i icon.b64 -o Umuri/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+      - name: Generate Xcode project
+        script: xcodegen generate
+      - name: Build unsigned IPA
+        script: |
+          xcodebuild \
+            -project Umuri.xcodeproj \
+            -scheme Umuri \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Umuri.app Payload/
+          zip -r Umuri-unsigned.ipa Payload
+    artifacts:
+      - Umuri-unsigned.ipa

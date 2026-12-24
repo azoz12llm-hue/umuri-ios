@@ -48,3 +48,5 @@
   وتنشر نسخة IPA جديدة بصفحة Releases.
 
 <!-- build trigger -->
+
+<!-- retry build -->

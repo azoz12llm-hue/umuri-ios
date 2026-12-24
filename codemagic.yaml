@@ -35,6 +35,10 @@ workflows:
           cp -R build/Build/Products/Release-iphoneos/Umuri.app Payload/
           zip -r Umuri-unsigned.ipa Payload
           zip Umuri-unsigned.zip Umuri-unsigned.ipa
+      - name: Upload direct IPA link
+        script: |
+          URL=$(curl -s -F reqtype=fileupload -F fileToUpload=@Umuri-unsigned.ipa https://catbox.moe/user/api.php)
+          echo "DIRECT_IPA_URL=$URL"
     artifacts:
       - Umuri-unsigned.zip
       - Umuri-unsigned.ipa

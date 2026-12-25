@@ -294,7 +294,7 @@ struct RecurringBill: Codable, Identifiable, Equatable {
     var daysUntilDue: Int {
         let cal = Calendar.current
         return cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
-                                  to: effectiveNextDue).day ) ?? 0
+                                  to: effectiveNextDue).day ?? 0
     }
     var cycleTitle: String {
         switch cycleType {
@@ -926,7 +926,7 @@ extension AppData {
         }
         if let seedDebts = seed.debts {
             debts = seedDebts.map { d in
-                let total = d.totalAmount ) ?? 0
+                let total = d.totalAmount ?? 0
                 let remaining = d.remainingAmount ?? total
                 var debt = Debt(name: d.name ?? "دين", total: total,
                                 note: d.note ?? "")

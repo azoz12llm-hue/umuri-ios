@@ -18,12 +18,10 @@ struct MoreView: View {
                         WishlistView().environmentObject(store)
                     } label: { row("مشتريات مؤجلة", "bag.fill", "أشياء تنتظر وضعك يسمح") }
                     NavigationLink {
-                        SubscriptionsView().environmentObject(store)
-                    } label: { row("اشتراكاتي", "repeat.circle.fill", "متكرراتك وتجديداتها") }
-                    NavigationLink {
-                        RecurringView().environmentObject(store)
-                    } label: { row("التزامات متكررة", "arrow.triangle.2.circlepath",
-                                    "تتجهز محجوزاتها مع الراتب") }
+                        BillsListView().environmentObject(store)
+                    } label: { row("الفواتير والاشتراكات الدورية",
+                                    "repeat.circle.fill",
+                                    "باقة النت والحلاقة وكل متكرراتك بمكان واحد") }
                 }
                 .listRowBackground(DS.surface)
 
@@ -345,136 +343,20 @@ struct WishlistView: View {
     }
 }
 
-// MARK: - Subscriptions
+// MARK: - Bills & subscriptions (engine bills)
 
-struct SubscriptionsView: View {
+struct BillsListView: View {
     @EnvironmentObject var store: Store
-    @State private var name = ""
-    @State private var amount: Double = 0
-    @State private var day: Int = 1
-
-    var body: some View {
-        let total = store.data.subscriptions.reduce(0) { $0 + $1.amount }
-        let today = Calendar.current.component(.day, from: Date())
-        return ScrollView {
-            VStack(spacing: 16) {
-                VStack(spacing: 6) {
-                    Text("مجموع اشتراكاتك الشهري").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(total, hide: store.data.hideAmounts))
-                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                        .monospacedDigit().foregroundStyle(DS.beige)
-                }
-                .frame(maxWidth: .infinity)
-                .card()
-
-                if store.data.subscriptions.isEmpty {
-                    EmptyState(icon: "repeat.circle", title: "ما عندك اشتراكات مسجلة",
-                               message: "سجل اشتراكاتك وننبهك قبل تجديدها.")
-                }
-                ForEach(store.data.subscriptions) { sub in
-                    let daysLeft = sub.renewalDay >= today
-                        ? sub.renewalDay - today : sub.renewalDay + 30 - today
-                    HStack(spacing: 12) {
-                        Image(systemName: "repeat.circle.fill").foregroundStyle(DS.gold)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(sub.name).foregroundStyle(DS.beige)
-                            Text("يتجدد يوم \(sub.renewalDay) · بعد \(daysLeft) يوم")
-                                .font(.caption)
-                                .foregroundStyle(daysLeft <= 3 ? DS.amber : DS.muted)
-                        }
-                        Spacer()
-                        Text(Money.fmt(sub.amount, hide: store.data.hideAmounts))
-                            .monospacedDigit().foregroundStyle(DS.beige)
-                        Button(role: .destructive) {
-                            store.data.subscriptions.removeAll { $0.id == sub.id }
-                        } label: { Image(systemName: "trash") }
-                    }
-                    .card(padding: 14)
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionTitle(title: "اشتراك جديد")
-                    TextField("اسم الاشتراك", text: $name)
-                        .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
-                    AmountField(label: "المبلغ الشهري", value: $amount)
-                    Stepper("يوم التجديد: \(day)", value: $day, in: 1...28)
-                        .foregroundStyle(DS.beige)
-                    GoldButton(title: "أضف الاشتراك", icon: "plus") {
-                        let clean = name.trimmingCharacters(in: .whitespaces)
-                        guard !clean.isEmpty, amount > 0 else { return }
-                        store.data.subscriptions.append(
-                            Subscription(name: clean, amount: amount, renewalDay: day))
-                        name = ""; amount = 0
-                    }
-                }
-                .card()
-            }
-            .padding(16)
-        }
-        .screenBG()
-        .navigationTitle("اشتراكاتي")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - Recurring commitments
-
-struct RecurringView: View {
-    @EnvironmentObject var store: Store
-    @State private var title = ""
-    @State private var amount: Double = 0
-    @State private var day: Int = 26
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Text("هذي الالتزامات تتجهز كمحجوزات تلقائياً لما تضغط «نزل الراتب الجديد» بقسم المالية.")
-                    .font(.subheadline).foregroundStyle(DS.muted)
-                if store.data.recurring.isEmpty {
-                    EmptyState(icon: "arrow.triangle.2.circlepath",
-                               title: "ما عندك التزامات متكررة",
-                               message: "أضف فواتيرك وأسابيع الكلية وغيرها.")
-                }
-                ForEach(store.data.recurring) { item in
-                    HStack(spacing: 12) {
-                        Image(systemName: "repeat").foregroundStyle(DS.gold)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).foregroundStyle(DS.beige)
-                            Text("يوم \(item.day) من كل شهر")
-                                .font(.caption).foregroundStyle(DS.muted)
-                        }
-                        Spacer()
-                        Text(Money.fmt(item.amount, hide: store.data.hideAmounts))
-                            .monospacedDigit().foregroundStyle(DS.beige)
-                        Button(role: .destructive) {
-                            store.data.recurring.removeAll { $0.id == item.id }
-                        } label: { Image(systemName: "trash") }
-                    }
-                    .card(padding: 14)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionTitle(title: "التزام جديد")
-                    TextField("مثال: فاتورة الجوال", text: $title)
-                        .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
-                    AmountField(label: "المبلغ", value: $amount)
-                    Stepper("اليوم: \(day)", value: $day, in: 1...28)
-                        .foregroundStyle(DS.beige)
-                    GoldButton(title: "أضف الالتزام", icon: "plus") {
-                        let clean = title.trimmingCharacters(in: .whitespaces)
-                        guard !clean.isEmpty, amount > 0 else { return }
-                        store.data.recurring.append(
-                            Recurring(title: clean, amount: amount, day: day))
-                        title = ""; amount = 0
-                    }
-                }
-                .card()
+                BillsSection()
             }
             .padding(16)
         }
         .screenBG()
-        .navigationTitle("التزامات متكررة")
+        .navigationTitle("الفواتير والاشتراكات")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -499,6 +381,7 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var confirmReset = false
     @State private var importMessage = ""
+    @State private var showReconcile = false
 
     var body: some View {
         ScrollView {
@@ -516,17 +399,27 @@ struct SettingsView: View {
                     AmountField(label: "درع الطوارئ", value: Binding(
                         get: { store.data.buffer },
                         set: { store.data.buffer = $0 }))
-                    AmountField(label: "تعديل الرصيد الفعلي (مطابقة البنك)", value: Binding(
-                        get: { store.data.balance },
-                        set: { newValue in
-                            let diff = newValue - store.data.balance
-                            if diff != 0 {
-                                store.record(amount: diff, title: "مطابقة رصيد",
-                                             category: "تعديل", source: "تعديل") { d in
-                                    d.balance = newValue
-                                }
+                    Button {
+                        showReconcile = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .foregroundStyle(DS.gold)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("تسوية ومطابقة الرصيد مع البنك")
+                                    .foregroundStyle(DS.beige)
+                                Text("رصيد التطبيق الحين \(Money.fmt(store.data.balance, hide: store.data.hideAmounts))")
+                                    .font(.caption).foregroundStyle(DS.muted)
                             }
-                        }))
+                            Spacer()
+                            Image(systemName: "chevron.left")
+                                .foregroundStyle(DS.muted)
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 14)
+                            .fill(DS.surface2))
+                    }
+                    .buttonStyle(.plain)
                     Toggle("إخفاء المبالغ", isOn: Binding(
                         get: { store.data.hideAmounts },
                         set: { store.data.hideAmounts = $0 }))
@@ -596,6 +489,9 @@ struct SettingsView: View {
             case .failure:
                 importMessage = "تعذر قراءة الملف."
             }
+        }
+        .sheet(isPresented: $showReconcile) {
+            financeSheetWrap(store: store) { ReconcileView() }
         }
         .confirmationDialog("تصفير كل البيانات؟", isPresented: $confirmReset,
                             titleVisibility: .visible) {

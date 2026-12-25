@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 struct BotView: View {
@@ -10,6 +11,7 @@ struct BotView: View {
     @State private var reloadToken = 0
     @State private var fullscreen = false
     @State private var configured = false
+    @State private var loadProgress: Double = 0
 
     var body: some View {
         NavigationStack {
@@ -30,6 +32,12 @@ struct BotView: View {
                                         .foregroundStyle(DS.gold)
                                 }
                                 Button {
+                                    openInSafari()
+                                } label: {
+                                    Image(systemName: "safari")
+                                        .foregroundStyle(DS.gold)
+                                }
+                                Button {
                                     fullscreen.toggle()
                                 } label: {
                                     Image(systemName: fullscreen
@@ -44,9 +52,22 @@ struct BotView: View {
                             .padding(.vertical, 10)
                             .background(DS.surface)
                         }
+                        if loadProgress > 0 && loadProgress < 1 {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Rectangle().fill(DS.surface2)
+                                    Rectangle().fill(DS.gold)
+                                        .frame(width: geo.size.width * loadProgress)
+                                }
+                            }
+                            .frame(height: 2.5)
+                            .animation(.easeInOut(duration: 0.25),
+                                       value: loadProgress)
+                        }
                         BotWebView(address: store.data.botAddress,
                                    reloadToken: reloadToken,
-                                   status: $status)
+                                   status: $status,
+                                   progress: $loadProgress)
                     }
                     .toolbar(fullscreen ? .hidden : .visible, for: .tabBar)
                     .overlay(alignment: .topLeading) {
@@ -74,6 +95,16 @@ struct BotView: View {
                 password = Keychain.get("password")
                 configured = !address.isEmpty && !username.isEmpty
             }
+        }
+    }
+
+    private func openInSafari() {
+        var raw = store.data.botAddress.trimmingCharacters(in: .whitespaces)
+        if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
+            raw = "http://" + raw
+        }
+        if let url = URL(string: raw) {
+            UIApplication.shared.open(url)
         }
     }
 
@@ -135,8 +166,11 @@ struct BotWebView: UIViewRepresentable {
     let address: String
     let reloadToken: Int
     @Binding var status: String
+    @Binding var progress: Double
 
-    func makeCoordinator() -> Coordinator { Coordinator(status: $status) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(status: $status, progress: $progress)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -144,6 +178,14 @@ struct BotWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
+        let refresh = UIRefreshControl()
+        refresh.tintColor = UIColor(red: 0.788, green: 0.635, blue: 0.153,
+                                    alpha: 1)
+        refresh.addTarget(context.coordinator,
+                          action: #selector(Coordinator.pullToRefresh(_:)),
+                          for: .valueChanged)
+        webView.scrollView.refreshControl = refresh
+        context.coordinator.observeProgress(of: webView)
         load(webView)
         return webView
     }
@@ -170,14 +212,46 @@ struct BotWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         @Binding var status: String
+        @Binding var progress: Double
         var lastReload = -1
+        private var progressObservation: NSKeyValueObservation?
 
-        init(status: Binding<String>) { _status = status }
+        init(status: Binding<String>, progress: Binding<Double>) {
+            _status = status
+            _progress = progress
+        }
+
+        func observeProgress(of webView: WKWebView) {
+            progressObservation = webView.observe(\.estimatedProgress,
+                                                  options: [.new]) { [weak self] view, _ in
+                DispatchQueue.main.async {
+                    self?.progress = view.estimatedProgress
+                }
+            }
+        }
+
+        @objc func pullToRefresh(_ sender: UIRefreshControl) {
+            var view: UIView? = sender.superview
+            while let current = view, !(current is WKWebView) {
+                view = current.superview
+            }
+            (view as? WKWebView)?.reload()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                sender.endRefreshing()
+            }
+        }
 
         func webView(_ webView: WKWebView,
                      didReceive challenge: URLAuthenticationChallenge,
                      completionHandler: @escaping (URLSession.AuthChallengeDisposition,
                                                    URLCredential?) -> Void) {
+            if challenge.previousFailureCount > 0 {
+                DispatchQueue.main.async {
+                    self.status = "خطأ في اسم المستخدم أو كلمة المرور"
+                }
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
             let user = Keychain.get("username")
             let pass = Keychain.get("password")
             if challenge.protectionSpace.authenticationMethod

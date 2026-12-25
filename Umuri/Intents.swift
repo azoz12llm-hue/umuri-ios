@@ -51,10 +51,20 @@ struct AddExpenseIntent: AppIntent {
         var data = DataFile.load()
         let snapString = (try? JSONEncoder().encode(data.makeSnapshot()))?.base64EncodedString() ?? ""
         data.balance -= amount
-        data.transactions.append(Txn(amount: -amount, title: note, category: "عام",
+        if data.weekendConfigured {
+            data.weekendAllowanceRemaining =
+                max(data.weekendAllowanceRemaining - amount, 0)
+        }
+        data.transactions.append(Txn(amount: -amount, title: note,
+                                     category: CategoryClassifier.guess(from: note),
                                      source: "حر", balanceAfter: data.balance,
                                      snapshot: snapString))
-        DataFile.save(data)
+        if data.transactions.count > 25 {
+            for i in 0..<(data.transactions.count - 25) {
+                data.transactions[i].snapshot = ""
+            }
+        }
+        DataFile.saveAndWait(data)
         return .result(dialog: "سجلت مصروف \(Money.fmt(amount))، المتاح للصرف بأمان الحين \(Money.fmt(data.safeAvailable)).")
     }
 }

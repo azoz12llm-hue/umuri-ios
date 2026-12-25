@@ -3,6 +3,8 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject var store: Store
     @Binding var showQuickAdd: Bool
+    @State private var showPrep = false
+    @State private var showWhatIf = false
 
     private var data: AppData { store.data }
     /// Thu(5)/Fri(6)/Sat(7): muster emphasis. Other days: finance emphasis.
@@ -40,6 +42,12 @@ struct HomeView: View {
             .screenBG()
             .navigationTitle("أموري")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showPrep) {
+                financeSheetWrap(store: store) { PrepChecklistView() }
+            }
+            .sheet(isPresented: $showWhatIf) {
+                financeSheetWrap(store: store) { WhatIfView() }
+            }
         }
     }
 
@@ -75,7 +83,9 @@ struct HomeView: View {
                         .font(.system(.title, design: .rounded).weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(DS.emerald)
-                    Text("سقفك اليومي \(Money.fmt(data.dailyCap, hide: data.hideAmounts)) · \(data.riskLevel.title)")
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: data.safeAvailable)
+                    Text("سقفك اليومي \(Money.fmt(data.dailyCap, hide: data.hideAmounts)) · سقف الويكند \(Money.fmt(data.weekendDailyCap, hide: data.hideAmounts)) · \(data.riskLevel.title)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DS.riskColor(data.riskLevel))
                 }
@@ -88,6 +98,8 @@ struct HomeView: View {
                         .font(.system(.title, design: .rounded).weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(DS.amber)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: data.totalReserved)
                     Text(data.daysToSalary() == 0
                          ? "اليوم يوم الراتب"
                          : "باقي على راتب يوم \(data.salaryDay) \(data.daysToSalary()) يوم · تحضيرات \(data.upcomingPrepCount)")
@@ -140,7 +152,33 @@ struct HomeView: View {
     }
 
     private var quickActions: some View {
-        GoldButton(title: "إضافة سريعة", icon: "plus") { showQuickAdd = true }
+        VStack(spacing: 12) {
+            GoldButton(title: "إضافة سريعة", icon: "plus") { showQuickAdd = true }
+            HStack(spacing: 12) {
+                shortcutButton("تحضير الأسبوع", "checklist") { showPrep = true }
+                shortcutButton("يمدي ولا لا؟", "questionmark.circle.fill") {
+                    showWhatIf = true
+                }
+            }
+        }
+    }
+
+    private func shortcutButton(_ title: String, _ icon: String,
+                                _ action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(RoundedRectangle(cornerRadius: 16).fill(DS.surface2))
+                .foregroundStyle(DS.beige)
+                .overlay(RoundedRectangle(cornerRadius: 16)
+                    .stroke(DS.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var tasksSection: some View {

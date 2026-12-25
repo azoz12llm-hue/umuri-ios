@@ -7,6 +7,18 @@ enum Notifier {
             .requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    /// Quietly reschedule after a settings change, only if the user has
+    /// already granted notification permission (never prompts here).
+    static func rescheduleIfAuthorized(settings: MusterSettings, prepMinutes: Int) {
+        UNUserNotificationCenter.current().getNotificationSettings { info in
+            if info.authorizationStatus == .authorized {
+                DispatchQueue.main.async {
+                    scheduleMuster(settings: settings, prepMinutes: prepMinutes)
+                }
+            }
+        }
+    }
+
     /// Schedule sleep / wake / departure-warning notifications for the next muster.
     static func scheduleMuster(settings: MusterSettings, prepMinutes: Int) {
         let center = UNUserNotificationCenter.current()

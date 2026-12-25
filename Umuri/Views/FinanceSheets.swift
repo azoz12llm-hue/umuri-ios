@@ -276,6 +276,8 @@ struct SMSPasteView: View {
                     HStack(spacing: 12) {
                         StatBlock(label: "المبلغ", value: Money.fmt(r.amount), color: DS.gold)
                         StatBlock(label: "التاجر", value: r.merchant)
+                        StatBlock(label: "الفئة المقترحة",
+                                  value: CategoryClassifier.guess(from: r.merchant))
                     }
                     if store.hasFingerprint(r.fingerprint) {
                         Label("هذي العملية مسجلة من قبل، ما بنكررها",
@@ -284,7 +286,9 @@ struct SMSPasteView: View {
                     } else {
                         GoldButton(title: "خصم وتسجيل", icon: "checkmark") {
                             store.addExpense(amount: r.amount, title: r.merchant,
-                                             category: "عام", fingerprint: r.fingerprint)
+                                             category: CategoryClassifier
+                                                .guess(from: r.merchant),
+                                             fingerprint: r.fingerprint)
                             Haptics.success()
                             dismiss()
                         }
@@ -332,6 +336,7 @@ struct PresetsEditView: View {
 struct DebtsSection: View {
     @EnvironmentObject var store: Store
     @State private var showAdd = false
+    @State private var extraMonthly: Double = 0
 
     private var data: AppData { store.data }
 
@@ -440,8 +445,54 @@ struct DebtsSection: View {
                 Text("تاريخ التحرر غير محدد بعد، يظهر بعد ما تسجل دفعات.")
                     .font(.subheadline).foregroundStyle(DS.muted)
             }
+            if data.totalActiveDebtRemaining > 0.005 {
+                Divider().overlay(DS.line)
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("زيادة شهرية").foregroundStyle(DS.beige)
+                            Spacer()
+                            Text(Money.fmt(extraMonthly, hide: data.hideAmounts))
+                                .font(.headline).monospacedDigit()
+                                .foregroundStyle(DS.gold)
+                        }
+                        Slider(value: $extraMonthly, in: 0...2000, step: 50)
+                            .tint(DS.gold)
+                        Text(freedomSimulationText)
+                            .font(.subheadline).foregroundStyle(DS.muted)
+                    }
+                    .padding(.top, 10)
+                } label: {
+                    Label("لو زدت السداد الشهري؟", systemImage: "gauge.with.needle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.beige)
+                }
+                .tint(DS.gold)
+            }
         }
         .card()
+    }
+
+    private var freedomSimulationText: String {
+        let remaining = data.totalActiveDebtRemaining
+        let pace = data.monthlyDebtPaymentPace
+        let boosted = pace + extraMonthly
+        if boosted <= 0 {
+            return "حرّك المنزلق وشوف أثر الزيادة على تاريخ تحررك."
+        }
+        let boostedMonths = Int(ceil(remaining / boosted))
+        let boostedDate = Calendar.current
+            .date(byAdding: .month, value: boostedMonths, to: Date()) ?? Date()
+        let dateText = boostedDate.formatted(.dateTime.month(.wide).year())
+        if pace <= 0 {
+            return "بزيادة \(Money.fmt(extraMonthly, hide: data.hideAmounts)) شهرياً تخلص بعد \(boostedMonths) شهر، حول \(dateText)."
+        }
+        let currentMonths = Int(ceil(remaining / pace))
+        let saved = max(currentMonths - boostedMonths, 0)
+        if saved == 0 {
+            return "هذي الزيادة ما تقدم تاريخك، تخلص حول \(dateText) مثل وتيرتك الحالية."
+        }
+        return "توفر \(saved) شهر، وتتحرر حول \(dateText) بدل وتيرتك الحالية."
     }
 }
 

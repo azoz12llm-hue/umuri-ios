@@ -141,6 +141,8 @@ struct FinanceView: View {
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(DS.beige)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: data.balance)
                     Button("تسوية مع البنك") { showReconcile = true }
                         .font(.caption.weight(.bold)).foregroundStyle(DS.gold)
                 }
@@ -186,11 +188,17 @@ struct FinanceView: View {
                 StatBlock(label: "سقفك اليومي",
                           value: Money.fmt(data.dailyCap, hide: data.hideAmounts),
                           color: DS.riskColor(data.riskLevel))
+                StatBlock(label: "سقف الويكند",
+                          value: Money.fmt(data.weekendDailyCap,
+                                           hide: data.hideAmounts),
+                          color: DS.emerald)
                 StatBlock(label: "مؤشر الخطر", value: data.riskLevel.title,
                           color: DS.riskColor(data.riskLevel))
                 StatBlock(label: "كاش",
                           value: Money.fmt(data.cashBalance, hide: data.hideAmounts))
             }
+            Text("سقف الويكند = المتاح موزعاً على \(data.remainingWeekendDaysUntilSalary) يوم ويكند (خميس/جمعة/سبت) باقية قبل الراتب.")
+                .font(.caption2).foregroundStyle(DS.muted)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -521,12 +529,21 @@ struct ReservationEditView: View {
 struct TransactionsSection: View {
     @EnvironmentObject var store: Store
     @State private var undoCandidate: Txn? = nil
+    @State private var editingTxn: Txn? = nil
+    @State private var searchText = ""
     @State private var filter = "الكل"
 
     private let filters = ["الكل", "مصاريف", "إيداعات", "ديون", "فواتير", "تحضير"]
 
     private var shown: [Txn] {
-        let all = Array(store.data.transactions.reversed())
+        var all = Array(store.data.transactions.reversed())
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty {
+            all = all.filter {
+                $0.title.localizedCaseInsensitiveContains(query)
+                    || $0.category.localizedCaseInsensitiveContains(query)
+            }
+        }
         switch filter {
         case "مصاريف": return all.filter { $0.amount < 0 }
         case "إيداعات": return all.filter { $0.amount > 0 }
@@ -540,6 +557,20 @@ struct TransactionsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "سجل العمليات")
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(DS.muted)
+                TextField("ابحث بالاسم أو الفئة", text: $searchText)
+                    .foregroundStyle(DS.beige)
+                    .autocorrectionDisabled()
+                if !searchText.isEmpty {
+                    Button { searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(DS.muted)
+                    }
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(filters, id: \.self) { f in
@@ -568,17 +599,26 @@ struct TransactionsSection: View {
                                  + Money.fmt(txn.amount, hide: store.data.hideAmounts))
                                 .monospacedDigit()
                                 .foregroundStyle(txn.amount >= 0 ? DS.emerald : DS.beige)
-                            Button { undoCandidate = txn } label: {
-                                Image(systemName: "arrow.uturn.backward.circle")
-                                    .foregroundStyle(DS.gold)
+                            if !txn.snapshot.isEmpty {
+                                Button { undoCandidate = txn } label: {
+                                    Image(systemName: "arrow.uturn.backward.circle")
+                                        .foregroundStyle(DS.gold)
+                                }
                             }
                         }
                         .padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                        .onTapGesture { editingTxn = txn }
                         Divider().overlay(DS.line)
                     }
                 }
                 .card(padding: 14)
+                Text("اضغط أي عملية لتعديل عنوانها وفئتها. التراجع متاح لآخر 25 عملية.")
+                    .font(.caption2).foregroundStyle(DS.muted)
             }
+        }
+        .sheet(item: $editingTxn) { txn in
+            financeSheetWrap(store: store) { TxnEditView(txn: txn) }
         }
         .confirmationDialog("تراجع عن العملية؟", isPresented: Binding(
             get: { undoCandidate != nil },
@@ -591,6 +631,74 @@ struct TransactionsSection: View {
             Button("إلغاء", role: .cancel) { undoCandidate = nil }
         } message: {
             Text("بيرجع الرصيد والمحجوزات والديون والفواتير مثل ما كانت قبل هذي العملية بالضبط، وتنحذف هي وأي عملية بعدها.")
+        }
+    }
+}
+
+/// Edit a transaction's title/category only — amount and balance untouched.
+struct TxnEditView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    let txn: Txn
+    @State private var title = ""
+    @State private var category = "عام"
+    @State private var loaded = false
+
+    private let categories = ["عام", "بنزين ومواصلات", "مقصف ومطاعم", "خدمات",
+                              "محجوزات", "ديون وأقساط", "فواتير", "تحضير الكلية",
+                              "تسوق", "دخل", "تسوية", "ادخار", "صحة"]
+
+    var body: some View {
+        financeSheet(title: "تعديل العملية") {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    StatBlock(label: "المبلغ (ثابت)",
+                              value: Money.fmt(txn.amount,
+                                               hide: store.data.hideAmounts))
+                    StatBlock(label: "التاريخ",
+                              value: txn.date.formatted(date: .abbreviated,
+                                                        time: .shortened))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("العنوان").font(.caption).foregroundStyle(DS.muted)
+                    TextField("عنوان العملية", text: $title)
+                        .foregroundStyle(DS.beige).padding(12)
+                        .background(RoundedRectangle(cornerRadius: 14)
+                            .fill(DS.surface2))
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("الفئة").font(.caption).foregroundStyle(DS.muted)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(categories, id: \.self) { c in
+                                Chip(title: c, selected: category == c) {
+                                    category = c
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("التعديل على العنوان والفئة بس، المبلغ والرصيد ما يتغيرون.")
+                    .font(.caption).foregroundStyle(DS.muted)
+            }
+            .card()
+            GoldButton(title: "حفظ", icon: "checkmark") {
+                let clean = title.trimmingCharacters(in: .whitespaces)
+                if let i = store.data.transactions
+                    .firstIndex(where: { $0.id == txn.id }) {
+                    if !clean.isEmpty { store.data.transactions[i].title = clean }
+                    store.data.transactions[i].category = category
+                }
+                Haptics.success()
+                dismiss()
+            }
+        }
+        .onAppear {
+            if !loaded {
+                title = txn.title
+                category = txn.category
+                loaded = true
+            }
         }
     }
 }

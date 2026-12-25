@@ -299,6 +299,7 @@ struct PaydayWizardView: View {
         var remainingDebtPayment = debtPayment
         let weekend = weekendBudget
         let invest = investment
+        // 1) Salary landing as its own transaction.
         store.record(amount: salaryAmount, title: "نزول الراتب",
                      category: "راتب", source: "راتب") { d in
             d.balance += salaryAmount
@@ -308,26 +309,34 @@ struct PaydayWizardView: View {
             d.lastPaydayAt = Date()
             d.currentWeekPrepCompleted = false
             d.prepExcludedSunday = nil
-            // Pay active debts in priority order.
-            let order = d.activeDebts.map { $0.id }
-            for debtId in order {
-                if remainingDebtPayment <= 0.005 { break }
-                guard let i = d.debts.firstIndex(where: { $0.id == debtId }) else { continue }
-                let pay = min(remainingDebtPayment, d.debts[i].remaining)
-                if pay <= 0 { continue }
-                d.balance -= pay
-                d.debts[i].payments.append(DebtPayment(amount: pay))
-                if d.debts[i].remaining <= 0.005 {
-                    d.debts[i].completedAt = Date()
-                    d.debts[i].status = "completed"
-                }
-                remainingDebtPayment -= pay
-            }
             if invest > 0 {
                 d.reservations.append(Reservation(title: "مخصص استثمار",
                                                   amount: invest,
                                                   category: "استثمار"))
             }
+        }
+        // 2) Each debt payment as its own transaction, in priority order,
+        //    so charts and month expenses reflect them accurately.
+        let order = store.data.activeDebts.map { $0.id }
+        for debtId in order {
+            if remainingDebtPayment <= 0.005 { break }
+            guard let debt = store.data.debts.first(where: { $0.id == debtId })
+            else { continue }
+            let pay = min(remainingDebtPayment, debt.remaining)
+            if pay <= 0 { continue }
+            let debtName = debt.name
+            store.record(amount: -pay, title: "سداد \(debtName)",
+                         category: "ديون وأقساط", source: "دين") { d in
+                d.balance -= pay
+                if let i = d.debts.firstIndex(where: { $0.id == debtId }) {
+                    d.debts[i].payments.append(DebtPayment(amount: pay))
+                    if d.debts[i].remaining <= 0.005 {
+                        d.debts[i].completedAt = Date()
+                        d.debts[i].status = "completed"
+                    }
+                }
+            }
+            remainingDebtPayment -= pay
         }
         Haptics.success()
         store.showToast("نزل الراتب واعتمدنا توزيع الشهر")

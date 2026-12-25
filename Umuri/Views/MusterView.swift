@@ -30,10 +30,12 @@ struct MusterView: View {
                 VStack(spacing: 16) {
                     heroCard
                     pasteCard
+                    timelineCard
                     planCard
                     sleepCard
                     settingsCard
                     checklistCard
+                    historyCard
                 }
                 .padding(16)
             }
@@ -63,10 +65,12 @@ struct MusterView: View {
                     Text(TimeFmt.countdown(to: departureDate, from: context.date))
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .monospacedDigit().foregroundStyle(DS.beige)
+                        .contentTransition(.numericText())
                 }
                 .frame(maxWidth: .infinity)
             }
-            HStack(spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
+                      spacing: 14) {
                 StatBlock(label: "الاستيقاظ", value: TimeFmt.twelve(wakeMinutes))
                 StatBlock(label: "الانطلاق المثالي",
                           value: TimeFmt.twelve(departureMinutes), color: DS.gold)
@@ -74,6 +78,19 @@ struct MusterView: View {
                           value: TimeFmt.twelve(latestMinutes), color: DS.orange)
                 StatBlock(label: "التحضير", value: TimeFmt.twelve(s.startMinutes))
             }
+            Button {
+                openMaps()
+            } label: {
+                Label("الزحمة والطريق الآن", systemImage: "map.fill")
+                    .font(.subheadline.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .foregroundStyle(DS.gold)
+                    .overlay(RoundedRectangle(cornerRadius: 14)
+                        .stroke(DS.gold.opacity(0.4), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
         }
         .card()
     }
@@ -170,9 +187,7 @@ struct MusterView: View {
 
     private func candidateRow(_ c: MusterCandidate) -> some View {
         Button {
-            store.data.muster.startMinutes = c.startMinutes
-            if let end = c.endMinutes { store.data.muster.endMinutes = end }
-            manualText = TimeFmt.hm(c.startMinutes)
+            applyMusterTime(start: c.startMinutes, end: c.endMinutes)
             Haptics.success()
         } label: {
             HStack(spacing: 10) {
@@ -204,6 +219,36 @@ struct MusterView: View {
         .buttonStyle(.plain)
     }
 
+    private func openMaps() {
+        let query = s.destinationQuery
+            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        if let url = URL(string: "maps://?daddr=" + query) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    private func shortHour(_ h: Int) -> String {
+        if h < 12 { return "\(h) ص" }
+        if h == 12 { return "12 م" }
+        return "\(h - 12) م"
+    }
+
+    private func rescheduleNotifications() {
+        Notifier.rescheduleIfAuthorized(settings: store.data.muster,
+                                        prepMinutes: prepMinutes)
+    }
+
+    /// Apply a muster time from paste/manual, log it, refresh notifications.
+    private func applyMusterTime(start: Int, end: Int?) {
+        store.data.muster.startMinutes = start
+        if let end { store.data.muster.endMinutes = end }
+        manualText = TimeFmt.hm(start)
+        var history = store.data.muster.history
+        history.insert(MusterLog(startMinutes: start, endMinutes: end), at: 0)
+        store.data.muster.history = Array(history.prefix(10))
+        rescheduleNotifications()
+    }
+
     private func pasteFromClipboard() {
         let raw = UIPasteboard.general.string ?? ""
         let first = raw.components(separatedBy: .newlines)
@@ -214,14 +259,10 @@ struct MusterView: View {
         parseFailed = candidates.isEmpty
         let mains = candidates.filter { $0.isMain }
         if mains.count == 1, let only = mains.first {
-            store.data.muster.startMinutes = only.startMinutes
-            if let end = only.endMinutes { store.data.muster.endMinutes = end }
-            manualText = TimeFmt.hm(only.startMinutes)
+            applyMusterTime(start: only.startMinutes, end: only.endMinutes)
             Haptics.success()
         } else if candidates.count == 1, let only = candidates.first {
-            store.data.muster.startMinutes = only.startMinutes
-            if let end = only.endMinutes { store.data.muster.endMinutes = end }
-            manualText = TimeFmt.hm(only.startMinutes)
+            applyMusterTime(start: only.startMinutes, end: only.endMinutes)
             Haptics.success()
         }
     }
@@ -241,6 +282,7 @@ struct MusterView: View {
         guard h < 24, m < 60 else { return }
         store.data.muster.startMinutes = h * 60 + m
         store.data.muster.endMinutes = h * 60 + m + 30
+        rescheduleNotifications()
     }
 
     // MARK: plan: wake + prep tasks (folded)
@@ -258,24 +300,31 @@ struct MusterView: View {
 
             Picker("الاستيقاظ", selection: Binding(
                 get: { s.wakeManual },
-                set: { store.data.muster.wakeManual = $0 })) {
+                set: {
+                    store.data.muster.wakeManual = $0
+                    rescheduleNotifications()
+                })) {
                 Text("استيقاظ تلقائي").tag(false)
                 Text("أصحى الساعة كذا").tag(true)
             }
             .pickerStyle(.segmented)
 
             if s.wakeManual {
-                HStack(spacing: 8) {
-                    ForEach([10, 11, 12, 13, 14], id: \.self) { h in
-                        Chip(title: TimeFmt.twelve(h * 60),
-                             selected: s.manualWakeMinutes == h * 60) {
-                            store.data.muster.manualWakeMinutes = h * 60
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach([10, 11, 12, 13, 14], id: \.self) { h in
+                            Chip(title: shortHour(h),
+                                 selected: s.manualWakeMinutes == h * 60) {
+                                store.data.muster.manualWakeMinutes = h * 60
+                                rescheduleNotifications()
+                            }
                         }
                     }
                 }
                 wakeFeedback
                 Button {
                     store.data.muster.wakeManual = false
+                    rescheduleNotifications()
                     Haptics.tap()
                 } label: {
                     Label("إلغاء اليدوي والرجوع للتلقائي", systemImage: "xmark.circle.fill")
@@ -350,12 +399,14 @@ struct MusterView: View {
                     .font(.subheadline.weight(.bold)).foregroundStyle(DS.red)
                 }
             }
-            HStack(spacing: 8) {
-                ForEach([10, 11, 12, 13, 14], id: \.self) { h in
-                    Chip(title: TimeFmt.twelve(h * 60),
-                         selected: sleepWakeHour == h) {
-                        // Tapping the selected hour again cancels it.
-                        sleepWakeHour = (sleepWakeHour == h) ? nil : h
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([10, 11, 12, 13, 14], id: \.self) { h in
+                        Chip(title: shortHour(h),
+                             selected: sleepWakeHour == h) {
+                            // Tapping the selected hour again cancels it.
+                            sleepWakeHour = (sleepWakeHour == h) ? nil : h
+                        }
                     }
                 }
             }
@@ -384,6 +435,134 @@ struct MusterView: View {
         .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
     }
 
+    // MARK: live Saturday timeline
+
+    private var timelineCard: some View {
+        let sleepMinutes = wakeMinutes - 5 * 90 - 15
+        let stages: [(title: String, minutes: Int, icon: String)] = [
+            ("النوم المقترح", sleepMinutes, "moon.fill"),
+            ("الاستيقاظ", wakeMinutes, "alarm.fill"),
+            ("بدء التجهيز", wakeMinutes, "checklist"),
+            ("الانطلاق المثالي", departureMinutes, "car.fill"),
+            ("وقت التحضير", s.startMinutes, "shield.lefthalf.filled")
+        ]
+        return VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: "مسار السبت")
+            TimelineView(.periodic(from: Date(), by: 60)) { context in
+                VStack(spacing: 0) {
+                    ForEach(Array(stages.enumerated()), id: \.offset) { pair in
+                        timelineRow(stage: pair.element,
+                                    isNext: isNextStage(index: pair.offset,
+                                                        stages: stages,
+                                                        now: context.date),
+                                    isLast: pair.offset == stages.count - 1)
+                    }
+                }
+            }
+        }
+        .card()
+    }
+
+    private func stageDate(minutes: Int) -> Date {
+        musterDate.addingTimeInterval(Double(minutes - s.startMinutes) * 60)
+    }
+
+    private func isNextStage(index: Int,
+                             stages: [(title: String, minutes: Int, icon: String)],
+                             now: Date) -> Bool {
+        for (i, stage) in stages.enumerated() {
+            if stageDate(minutes: stage.minutes) > now {
+                return i == index
+            }
+        }
+        return index == stages.count - 1
+    }
+
+    private func timelineRow(stage: (title: String, minutes: Int, icon: String),
+                             isNext: Bool, isLast: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 0) {
+                ZStack {
+                    Circle()
+                        .fill(isNext ? DS.gold : DS.surface2)
+                        .frame(width: 34, height: 34)
+                    Image(systemName: stage.icon)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(isNext
+                                         ? Color.black.opacity(0.85) : DS.muted)
+                }
+                if !isLast {
+                    Rectangle()
+                        .fill(isNext ? DS.gold.opacity(0.6) : DS.line)
+                        .frame(width: 2, height: 26)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(stage.title)
+                        .font(.headline)
+                        .foregroundStyle(isNext ? DS.gold : DS.beige)
+                    if isNext {
+                        Text("الجاي")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().fill(DS.gold.opacity(0.2)))
+                            .foregroundStyle(DS.gold)
+                    }
+                }
+                Text(verbatim: TimeFmt.twelve(stage.minutes)
+                     + " · " + TimeFmt.hm(stage.minutes))
+                    .font(.subheadline).monospacedDigit()
+                    .foregroundStyle(DS.muted)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: muster history archive
+
+    private var historyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    if s.history.isEmpty {
+                        Text("لسا ما فيه تحضيرات مسجلة، يبدأ الأرشيف من أول رسالة تلصقها.")
+                            .font(.subheadline).foregroundStyle(DS.muted)
+                    } else {
+                        ForEach(s.history) { log in
+                            HStack(spacing: 10) {
+                                Image(systemName: "shield.lefthalf.filled")
+                                    .foregroundStyle(DS.gold)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: "تحضير "
+                                         + TimeFmt.hm(log.startMinutes)
+                                         + (log.endMinutes.map {
+                                             " – " + TimeFmt.hm($0)
+                                           } ?? ""))
+                                        .foregroundStyle(DS.beige)
+                                        .monospacedDigit()
+                                    Text(log.date.formatted(
+                                        date: .abbreviated, time: .omitted))
+                                        .font(.caption).foregroundStyle(DS.muted)
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                            Divider().overlay(DS.line)
+                        }
+                    }
+                }
+                .padding(.top, 10)
+            } label: {
+                Label("أرشيف التحضير", systemImage: "archivebox.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(DS.beige)
+            }
+            .tint(DS.gold)
+        }
+        .card()
+    }
+
     // MARK: road settings + notifications (quiet, folded)
 
     private var settingsCard: some View {
@@ -392,13 +571,25 @@ struct MusterView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     stepperRow(title: "مدة السفر", value: s.travelMinutes, step: 10) {
                         store.data.muster.travelMinutes = max(0, $0)
+                        rescheduleNotifications()
                     }
                     stepperRow(title: "احتياط الطريق", value: s.bufferMinutes, step: 15) {
                         store.data.muster.bufferMinutes = max(0, $0)
+                        rescheduleNotifications()
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("وجهة الخرائط").font(.caption).foregroundStyle(DS.muted)
+                        TextField("اسم الوجهة", text: Binding(
+                            get: { store.data.muster.destinationQuery },
+                            set: { store.data.muster.destinationQuery = $0 }))
+                            .foregroundStyle(DS.beige).padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14)
+                                .fill(DS.surface2))
                     }
                     Button("استعادة الافتراضي (ساعتين و20 + احتياط 30)") {
                         store.data.muster.travelMinutes = 140
                         store.data.muster.bufferMinutes = 30
+                        rescheduleNotifications()
                     }
                     .font(.subheadline).foregroundStyle(DS.gold)
                 }

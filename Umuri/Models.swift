@@ -362,21 +362,23 @@ enum DateHelpers {
         }
         return day
     }
-    static func parseDay(_ s: String?) -> Date? {
-        guard let s, !s.isEmpty else { return nil }
+    private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        if let d = f.date(from: s) { return Calendar.current.startOfDay(for: d) }
-        let iso = ISO8601DateFormatter()
-        return iso.date(from: s)
+        return f
+    }()
+    private static let isoFormatter = ISO8601DateFormatter()
+    static func parseDay(_ s: String?) -> Date? {
+        guard let s, !s.isEmpty else { return nil }
+        if let d = dayFormatter.date(from: s) {
+            return Calendar.current.startOfDay(for: d)
+        }
+        return isoFormatter.date(from: s)
     }
     static func dayString(_ d: Date?) -> String? {
         guard let d else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: d)
+        return dayFormatter.string(from: d)
     }
 }
 
@@ -393,6 +395,13 @@ struct CheckItem: Codable, Identifiable {
     var title: String
     var done: Bool = false
     var custom: Bool = false
+}
+
+struct MusterLog: Codable, Identifiable {
+    var id: UUID = UUID()
+    var date: Date = Date()
+    var startMinutes: Int
+    var endMinutes: Int? = nil
 }
 
 struct MusterSettings: Codable {
@@ -414,6 +423,54 @@ struct MusterSettings: Codable {
         CheckItem(title: "الفرهول"),
         CheckItem(title: "ونقات الفرهول والتعليم")
     ]
+    // v1.2 — decoded with defaults so older saved data still opens.
+    var destinationQuery: String = "كلية الملك عبدالعزيز الحربية"
+    var history: [MusterLog] = []
+
+    enum CodingKeys: String, CodingKey {
+        case startMinutes, endMinutes, travelMinutes, bufferMinutes
+        case wakeManual, manualWakeMinutes, prepTasks, checklist
+        case destinationQuery, history
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = MusterSettings()
+        startMinutes = try c.decodeIfPresent(Int.self, forKey: .startMinutes)
+            ?? fallback.startMinutes
+        endMinutes = try c.decodeIfPresent(Int.self, forKey: .endMinutes)
+            ?? fallback.endMinutes
+        travelMinutes = try c.decodeIfPresent(Int.self, forKey: .travelMinutes)
+            ?? fallback.travelMinutes
+        bufferMinutes = try c.decodeIfPresent(Int.self, forKey: .bufferMinutes)
+            ?? fallback.bufferMinutes
+        wakeManual = try c.decodeIfPresent(Bool.self, forKey: .wakeManual) ?? false
+        manualWakeMinutes = try c.decodeIfPresent(Int.self, forKey: .manualWakeMinutes)
+            ?? fallback.manualWakeMinutes
+        prepTasks = try c.decodeIfPresent([PrepTask].self, forKey: .prepTasks)
+            ?? fallback.prepTasks
+        checklist = try c.decodeIfPresent([CheckItem].self, forKey: .checklist)
+            ?? fallback.checklist
+        destinationQuery = try c.decodeIfPresent(String.self, forKey: .destinationQuery)
+            ?? fallback.destinationQuery
+        history = try c.decodeIfPresent([MusterLog].self, forKey: .history) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(startMinutes, forKey: .startMinutes)
+        try c.encode(endMinutes, forKey: .endMinutes)
+        try c.encode(travelMinutes, forKey: .travelMinutes)
+        try c.encode(bufferMinutes, forKey: .bufferMinutes)
+        try c.encode(wakeManual, forKey: .wakeManual)
+        try c.encode(manualWakeMinutes, forKey: .manualWakeMinutes)
+        try c.encode(prepTasks, forKey: .prepTasks)
+        try c.encode(checklist, forKey: .checklist)
+        try c.encode(destinationQuery, forKey: .destinationQuery)
+        try c.encode(history, forKey: .history)
+    }
 }
 
 // MARK: - Derived finance values
@@ -593,6 +650,34 @@ extension AppData {
         return max(days, 0)
     }
 
+    /// Thu(5)/Fri(6)/Sat(7) days from today up to the next salary day.
+    var remainingWeekendDaysUntilSalary: Int {
+        let cal = Calendar.current
+        var day = cal.startOfDay(for: Date())
+        let end = cal.startOfDay(for: nextSalaryDate())
+        var count = 0
+        var guardSteps = 0
+        while day <= end && guardSteps < 70 {
+            if cal.component(.weekday, from: day) >= 5 { count += 1 }
+            day = cal.date(byAdding: .day, value: 1, to: day) ?? day
+            guardSteps += 1
+        }
+        return max(count, 1)
+    }
+    /// Safe-to-spend spread over the remaining weekend days.
+    var weekendDailyCap: Double {
+        safeAvailable / Double(remainingWeekendDaysUntilSalary)
+    }
+    /// Average monthly debt payments from the last 90 days (0 = no history).
+    var monthlyDebtPaymentPace: Double {
+        let since = Calendar.current.date(byAdding: .day, value: -90, to: Date()) ?? Date()
+        let recent = debts.filter { !$0.owedToMe }
+            .flatMap { $0.payments }
+            .filter { $0.date >= since }
+            .reduce(0) { $0 + $1.amount }
+        return recent / 3
+    }
+
     var isSalaryDay: Bool { daysToSalary() == 0 }
     var dailyCap: Double { freeBalance / Double(max(daysToSalary(), 1)) }
 
@@ -673,12 +758,24 @@ enum TimeFmt {
 }
 
 enum Money {
-    static func fmt(_ v: Double, hide: Bool = false) -> String {
-        if hide { return "••• ر.س" }
+    private static let wholeFormatter: NumberFormatter = {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        f.maximumFractionDigits = v.truncatingRemainder(dividingBy: 1) == 0 ? 0 : 2
+        f.maximumFractionDigits = 0
         f.minimumFractionDigits = 0
+        return f
+    }()
+    private static let fractionFormatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 2
+        f.minimumFractionDigits = 0
+        return f
+    }()
+    static func fmt(_ v: Double, hide: Bool = false) -> String {
+        if hide { return "••• ر.س" }
+        let f = v.truncatingRemainder(dividingBy: 1) == 0
+            ? wholeFormatter : fractionFormatter
         let s = f.string(from: NSNumber(value: v)) ?? "\(v)"
         return "\(s) ر.س"
     }

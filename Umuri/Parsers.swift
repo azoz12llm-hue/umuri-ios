@@ -172,3 +172,31 @@ enum MusterParser {
         return result
     }
 }
+
+// MARK: - Automatic expense category classifier
+
+enum CategoryClassifier {
+    private static let rules: [(keywords: [String], category: String)] = [
+        (["بيك", "قهوة", "كوفي", "مطعم", "مقصف", "برجر", "شاورما",
+          "كافيه", "بيتزا", "ساندويتش", "فطور", "غداء", "عشاء"],
+         "مقصف ومطاعم"),
+        (["محطة", "الدريس", "ساسكو", "بنزين", "نفط", "وقود"],
+         "بنزين ومواصلات"),
+        (["حلاق", "مغسلة", "غسيل"], "خدمات"),
+        (["stc", "موبايلي", "زين", "فاتورة", "كهرباء", "مياه"], "فواتير"),
+        (["تمارا", "تابي", "قسط", "مخالفة"], "ديون وأقساط"),
+        (["صيدلية", "مستشفى", "عيادة"], "صحة"),
+        (["سوق", "مول", "متجر", "شراء"], "تسوق")
+    ]
+
+    /// Best-guess category from a merchant/note text; "عام" when unsure.
+    static func guess(from text: String) -> String {
+        let lowered = text.lowercased()
+        for rule in rules {
+            for keyword in rule.keywords where lowered.contains(keyword) {
+                return rule.category
+            }
+        }
+        return "عام"
+    }
+}

@@ -16,9 +16,23 @@ enum DataFile {
         }
         return decoded
     }
+    private static let saveQueue = DispatchQueue(label: "umuri.data.save",
+                                                 qos: .utility)
     static func save(_ data: AppData) {
-        if let raw = try? JSONEncoder().encode(data) {
-            try? raw.write(to: url, options: [.atomic])
+        // Encode + write off the main thread; serial queue keeps order.
+        saveQueue.async {
+            if let raw = try? JSONEncoder().encode(data) {
+                try? raw.write(to: url, options: [.atomic])
+            }
+        }
+    }
+    /// Synchronous variant for App Intents, whose process may exit as soon
+    /// as perform() returns — the write must land before that.
+    static func saveAndWait(_ data: AppData) {
+        saveQueue.sync {
+            if let raw = try? JSONEncoder().encode(data) {
+                try? raw.write(to: url, options: [.atomic])
+            }
         }
     }
 }
@@ -93,6 +107,13 @@ final class Store: ObservableObject {
         let txn = Txn(amount: amount, title: title, category: category, source: source,
                       balanceAfter: d.balance, fingerprint: fingerprint, snapshot: snap)
         d.transactions.append(txn)
+        // Keep undo snapshots for the last 25 transactions only, so the
+        // JSON file does not bloat over time.
+        if d.transactions.count > 25 {
+            for i in 0..<(d.transactions.count - 25) {
+                d.transactions[i].snapshot = ""
+            }
+        }
         data = d
     }
 
@@ -100,7 +121,15 @@ final class Store: ObservableObject {
                     fromCash: Bool = false, fingerprint: String = "") {
         record(amount: -amount, title: title, category: category,
                source: fromCash ? "كاش" : "حر", fingerprint: fingerprint) { d in
-            if fromCash { d.cashBalance -= amount } else { d.balance -= amount }
+            if fromCash {
+                d.cashBalance -= amount
+            } else {
+                d.balance -= amount
+                if d.weekendConfigured {
+                    d.weekendAllowanceRemaining =
+                        max(d.weekendAllowanceRemaining - amount, 0)
+                }
+            }
         }
     }
 
@@ -225,10 +254,16 @@ final class Store: ObservableObject {
             return
         }
         let note = value("note") ?? "مصروف"
-        let category = value("category") ?? "عام"
+        let passedCategory = value("category") ?? "عام"
+        let category = (passedCategory == "عام" || passedCategory == "weekend")
+            ? CategoryClassifier.guess(from: note) : passedCategory
         record(amount: -amount, title: note, category: category,
                source: "رابط", fingerprint: "deeplink-\(fingerprint)") { d in
             d.balance -= amount
+            if d.weekendConfigured {
+                d.weekendAllowanceRemaining =
+                    max(d.weekendAllowanceRemaining - amount, 0)
+            }
             d.lastDeepLink = fingerprint
             d.lastDeepLinkAt = Date()
         }

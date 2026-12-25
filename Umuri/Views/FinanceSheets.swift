@@ -8,6 +8,7 @@ private func sheetScreen<Content: View>(title: String,
             VStack(spacing: 16) { content() }
                 .padding(16)
         }
+        .keyboardDone()
         .screenBG()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -630,6 +631,7 @@ struct DebtDetailView: View {
             }
             .padding(16)
         }
+        .keyboardDone()
         .screenBG()
         .navigationTitle(debt?.name ?? "دين")
         .navigationBarTitleDisplayMode(.inline)

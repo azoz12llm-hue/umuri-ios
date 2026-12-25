@@ -318,6 +318,7 @@ struct QuickAddView: View {
                 }
                 .padding(16)
             }
+            .keyboardDone()
             .screenBG()
             .navigationTitle("إضافة سريعة")
             .navigationBarTitleDisplayMode(.inline)

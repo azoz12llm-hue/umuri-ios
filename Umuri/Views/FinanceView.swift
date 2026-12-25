@@ -37,6 +37,7 @@ struct FinanceView: View {
                 }
                 .padding(16)
             }
+            .keyboardDone()
             .screenBG()
             .navigationTitle("المالية")
             .navigationBarTitleDisplayMode(.inline)

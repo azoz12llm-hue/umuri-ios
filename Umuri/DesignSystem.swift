@@ -201,3 +201,92 @@ struct AmountField: View {
         value = Double(normalized) ?? 0
     }
 }
+
+// MARK: - Keyboard dismissal (phase 2)
+
+/// Resigns first responder wherever it is, so numeric pads (no return key) can close.
+enum KeyboardDismiss {
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+    }
+}
+
+/// Tap-outside-to-dismiss installed once per window. Touches are never
+/// cancelled, so buttons and scrolling keep working; taps that land on a
+/// text field / text editor / control are ignored so focusing a field or
+/// using a picker, toggle or stepper does not close the keyboard.
+private final class KeyboardTapOutside: NSObject, UIGestureRecognizerDelegate {
+    static let shared = KeyboardTapOutside()
+    private override init() { super.init() }
+
+    func install(in window: UIWindow) {
+        let name = "umuri.keyboardTapOutside"
+        if window.gestureRecognizers?.contains(where: { $0.name == name }) == true { return }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.name = name
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        window.addGestureRecognizer(tap)
+    }
+
+    @objc private func handleTap() { KeyboardDismiss.dismiss() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view {
+            if current is UITextField || current is UITextView || current is UIControl {
+                return false
+            }
+            view = current.superview
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
+private struct KeyboardTapOutsideInstaller: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            if let window = uiView.window {
+                KeyboardTapOutside.shared.install(in: window)
+            }
+        }
+    }
+}
+
+/// One «تم» button above the keyboard, swipe-to-dismiss on scroll views,
+/// and tap-outside-to-dismiss. Apply once per screen/sheet container,
+/// never per field, so the button does not repeat.
+struct KeyboardDone: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("تم") { KeyboardDismiss.dismiss() }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(DS.gold)
+                }
+            }
+            .background(KeyboardTapOutsideInstaller())
+    }
+}
+
+extension View {
+    func keyboardDone() -> some View { modifier(KeyboardDone()) }
+}

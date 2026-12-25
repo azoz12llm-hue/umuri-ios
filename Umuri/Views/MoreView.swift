@@ -178,6 +178,7 @@ struct CalendarView: View {
             }
             .padding(16)
         }
+        .keyboardDone()
         .screenBG()
         .navigationTitle("تقويمي")
         .navigationBarTitleDisplayMode(.inline)
@@ -218,6 +219,7 @@ struct GoalsView: View {
             }
             .padding(16)
         }
+        .keyboardDone()
         .screenBG()
         .navigationTitle("أهداف الادخار")
         .navigationBarTitleDisplayMode(.inline)
@@ -349,6 +351,7 @@ struct WishlistView: View {
             }
             .padding(16)
         }
+        .keyboardDone()
         .screenBG()
         .confirmationDialog("حذف المشترى المؤجل؟", isPresented: Binding(
             get: { deleteCandidate != nil },
@@ -495,6 +498,7 @@ struct SettingsView: View {
             }
             .padding(16)
         }
+        .keyboardDone()
         .screenBG()
         .navigationTitle("الإعدادات")
         .navigationBarTitleDisplayMode(.inline)

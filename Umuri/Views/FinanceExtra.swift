@@ -9,6 +9,7 @@ func financeSheet<Content: View>(title: String,
             VStack(spacing: 16) { content() }
                 .padding(16)
         }
+        .keyboardDone()
         .screenBG()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)

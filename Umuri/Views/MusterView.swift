@@ -39,6 +39,7 @@ struct MusterView: View {
                 }
                 .padding(16)
             }
+            .keyboardDone()
             .screenBG()
             .navigationTitle("التحضير")
             .navigationBarTitleDisplayMode(.inline)

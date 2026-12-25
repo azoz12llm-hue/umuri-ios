@@ -39,7 +39,7 @@ struct RootView: View {
             MusterView()
                 .tabItem { Label("التحضير", systemImage: "shield.lefthalf.filled") }
                 .tag(2)
-            BotView()
+            BotView().keyboardDone()
                 .tabItem { Label("البوت", systemImage: "chart.xyaxis.line") }
                 .tag(3)
             MoreView()

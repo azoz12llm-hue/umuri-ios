@@ -127,7 +127,7 @@ struct MusterView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: TimeFmt.hm(c.startMinutes) +
-                                 (c.endMinutes.map { " – \(TimeFmt.hm($0))" } : "") +
+                                 (c.endMinutes.map { " – \(TimeFmt.hm($0))" } ?? "") +
                                  " · \(TimeFmt.twelve(c.startMinutes))")
                                 .font(.headline).monospacedDigit()
                                 .foregroundStyle(DS.beige)

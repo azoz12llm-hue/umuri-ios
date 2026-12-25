@@ -116,8 +116,7 @@ struct FinanceCharts: View {
         let totals = categoryTotals
         let sum = max(totals.reduce(0) { $0 + $1.1 }, 1)
         let palette: [Color] = [DS.gold, DS.emerald, DS.amber, DS.orange,
-                                Color(red: 0.55, green: 0.75, blue: 0.65),
-                                Color(red: 0.85, green: 0.75, blue: 0.55),
+                                DS.muted, DS.red,
                                 DS.muted]
         return VStack(alignment: .leading, spacing: 12) {
             Text("وين تروح فلوسك هالشهر؟").font(.subheadline.weight(.semibold))

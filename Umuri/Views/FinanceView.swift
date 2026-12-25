@@ -145,42 +145,48 @@ struct FinanceView: View {
                 Spacer()
                 Image(systemName: "chevron.left").foregroundStyle(DS.muted)
             }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 20)
-                .fill(DS.emerald.opacity(0.13)))
-            .overlay(RoundedRectangle(cornerRadius: 20)
-                .stroke(DS.emerald.opacity(0.45), lineWidth: 1))
+            .noticeCard()
         }
         .buttonStyle(.plain)
     }
 
     private var pocketsCard: some View {
-        VStack(spacing: 14) {
-            Button { detail = .todaySpend } label: {
+        VStack(spacing: 16) {
+            heroHeadline
+            pocketsBody
+        }
+    }
+
+    private var heroHeadline: some View {
+        Button { detail = .todaySpend } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 3) {
                         Text("تقدر تصرف اليوم").font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.muted)
+                            .foregroundStyle(DS.onHeroMuted)
                         Image(systemName: "chevron.left")
                             .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(DS.gold.opacity(0.85))
+                            .foregroundStyle(DS.onHeroGold)
                     }
                     Text(Money.fmt(data.spendTodayHeadline,
                                    hide: data.hideAmounts))
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(DS.emerald)
+                        .foregroundStyle(DS.onHero)
                         .contentTransition(.numericText())
                         .animation(.snappy, value: data.spendTodayHeadline)
                     Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · اضغط الرقم ويطلع لك تفصيله")
-                        .font(.caption).foregroundStyle(DS.muted)
+                        .font(.caption).foregroundStyle(DS.onHeroMuted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .heroCard()
             .accessibilityLabel("تقدر تصرف اليوم، اضغط للتفصيل")
-            Divider().overlay(DS.line)
+    }
+
+    private var pocketsBody: some View {
+        VStack(spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Button { detail = .balance } label: {
@@ -278,14 +284,7 @@ struct FinanceView: View {
             Text("سقف الويكند = المتاح موزعاً على \(data.remainingWeekendDaysUntilSalary) يوم ويكند (خميس/جمعة/سبت) باقية قبل الراتب.")
                 .font(.caption2).foregroundStyle(DS.muted)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(DS.navySurface)
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(DS.emerald.opacity(0.25), lineWidth: 1))
-        )
+        .card()
     }
 
     private func tappableStat(_ target: FinanceDetail, label: String,
@@ -368,7 +367,7 @@ struct FinanceView: View {
                             .font(.subheadline.weight(.bold))
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(Capsule().fill(DS.gold))
-                            .foregroundStyle(Color.black.opacity(0.85))
+                            .foregroundStyle(DS.onGold)
                         }
                         .card(padding: 14)
                     }
@@ -417,9 +416,9 @@ struct FinanceView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .padding(.horizontal, 16)
-            .background(RoundedRectangle(cornerRadius: 16,
+            .background(RoundedRectangle(cornerRadius: DS.controlRadius,
                                          style: .continuous).fill(DS.gold))
-            .foregroundStyle(Color(red: 0.09, green: 0.11, blue: 0.07))
+            .foregroundStyle(DS.onGold)
         }
         .accessibilityLabel("إضافة، تفتح قائمة الإجراءات المالية")
     }
@@ -486,8 +485,8 @@ struct FinanceView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(RoundedRectangle(cornerRadius: 18).fill(DS.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(DS.line, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: DS.radius).fill(DS.surface))
+                        .overlay(RoundedRectangle(cornerRadius: DS.radius).stroke(DS.line, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -624,7 +623,8 @@ struct ReservationEditView: View {
                 Text("العنوان").font(.caption).foregroundStyle(DS.muted)
                 TextField("مثال: مخصص استثمار", text: $title)
                     .foregroundStyle(DS.beige).padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
             }
             AmountField(label: "المبلغ المحجوز", value: $amount)
             GoldButton(title: "حفظ", icon: "checkmark") {
@@ -702,7 +702,8 @@ struct TransactionsSection: View {
                 }
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+            .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(filters, id: \.self) { f in
@@ -795,7 +796,7 @@ struct TxnEditView: View {
                     Text("العنوان").font(.caption).foregroundStyle(DS.muted)
                     TextField("عنوان العملية", text: $title)
                         .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14)
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                             .fill(DS.surface2))
                 }
                 VStack(alignment: .leading, spacing: 8) {

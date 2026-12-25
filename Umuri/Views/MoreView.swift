@@ -52,6 +52,7 @@ struct MoreView: View {
                 .listRowBackground(DS.surface)
             }
             .scrollContentBackground(.hidden)
+            .listRowSeparatorTint(DS.line)
             .screenBG()
             .navigationTitle("المزيد")
             .navigationBarTitleDisplayMode(.inline)
@@ -167,7 +168,8 @@ struct CalendarView: View {
                     SectionTitle(title: "موعد جديد")
                     TextField("عنوان الموعد", text: $newTitle)
                         .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     DatePicker("التاريخ", selection: $newDate,
                                displayedComponents: [.date, .hourAndMinute])
                         .foregroundStyle(DS.beige)
@@ -210,7 +212,8 @@ struct GoalsView: View {
                     SectionTitle(title: "هدف جديد")
                     TextField("اسم الهدف", text: $name)
                         .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     AmountField(label: "المبلغ المستهدف", value: $target)
                     GoldButton(title: "أضف الهدف", icon: "plus") {
                         let clean = name.trimmingCharacters(in: .whitespaces)
@@ -338,11 +341,13 @@ struct WishlistView: View {
                     SectionTitle(title: "شي جديد")
                     TextField("وش تبي تشتري؟", text: $name)
                         .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     AmountField(label: "السعر", value: $price)
                     TextField("ملاحظة (اختياري)", text: $note)
                         .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     GoldButton(title: "احفظها", icon: "plus") {
                         let clean = name.trimmingCharacters(in: .whitespaces)
                         guard !clean.isEmpty, price > 0 else { return }
@@ -424,7 +429,7 @@ struct SettingsView: View {
                             get: { store.data.displayName },
                             set: { store.data.displayName = $0 }))
                             .foregroundStyle(DS.beige).padding(12)
-                            .background(RoundedRectangle(cornerRadius: 14)
+                            .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                                 .fill(DS.surface2))
                     }
                     VStack(alignment: .leading, spacing: 6) {
@@ -434,7 +439,7 @@ struct SettingsView: View {
                             get: { store.data.muster.destinationQuery },
                             set: { store.data.muster.destinationQuery = $0 }))
                             .foregroundStyle(DS.beige).padding(12)
-                            .background(RoundedRectangle(cornerRadius: 14)
+                            .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                                 .fill(DS.surface2))
                     }
                 }
@@ -468,7 +473,7 @@ struct SettingsView: View {
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .background(RoundedRectangle(cornerRadius: 14)
+                            .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                                 .fill(DS.surface2))
                             .foregroundStyle(DS.beige)
                     }
@@ -479,7 +484,7 @@ struct SettingsView: View {
                 Button(role: .destructive) { confirmReset = true } label: {
                     Text("تصفير كل البيانات").font(.headline)
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
-                        .background(RoundedRectangle(cornerRadius: 16)
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                             .fill(DS.red.opacity(0.15)))
                 }
             }
@@ -654,7 +659,7 @@ struct TasksNotesView: View {
                     TextField(newIsNote ? "اكتب ملاحظتك" : "اكتب مهمتك",
                               text: $newText)
                         .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14)
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                             .fill(DS.surface2))
                     GoldButton(title: "أضف", icon: "plus") {
                         let clean = newText.trimmingCharacters(

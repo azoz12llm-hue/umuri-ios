@@ -136,14 +136,14 @@ struct FinanceDetailView: View {
     private func hero(_ label: String, _ value: String,
                       color: Color = DS.beige) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(DS.muted)
+            Text(label).font(.caption).foregroundStyle(DS.onHeroMuted)
             Text(value)
                 .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                .monospacedDigit().foregroundStyle(color)
+                .monospacedDigit().foregroundStyle(DS.onHero)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .heroCard()
     }
 
     private func money(_ v: Double) -> String { Money.fmt(v, hide: hide) }

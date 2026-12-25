@@ -54,31 +54,35 @@ struct MusterView: View {
         VStack(spacing: 14) {
             HStack {
                 Label("تحضير السبت", systemImage: "shield.lefthalf.filled")
-                    .font(.headline).foregroundStyle(DS.beige)
+                    .font(.headline).foregroundStyle(DS.onHero)
                 Spacer()
                 Text(verbatim: TimeFmt.hm(s.startMinutes) + " – " + TimeFmt.hm(s.endMinutes))
                     .font(.system(.headline, design: .rounded).weight(.bold))
-                    .monospacedDigit().foregroundStyle(DS.gold)
+                    .monospacedDigit().foregroundStyle(DS.onHeroGold)
             }
             TimelineView(.periodic(from: Date(), by: 30)) { context in
                 VStack(spacing: 4) {
                     Text("باقي على انطلاقك")
-                        .font(.caption).foregroundStyle(DS.muted)
+                        .font(.caption).foregroundStyle(DS.onHeroMuted)
                     Text(TimeFmt.countdown(to: departureDate, from: context.date))
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                        .monospacedDigit().foregroundStyle(DS.beige)
+                        .monospacedDigit().foregroundStyle(DS.onHero)
                         .contentTransition(.numericText())
                 }
                 .frame(maxWidth: .infinity)
             }
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                       spacing: 14) {
-                StatBlock(label: "الاستيقاظ", value: TimeFmt.twelve(wakeMinutes))
+                StatBlock(label: "الاستيقاظ", value: TimeFmt.twelve(wakeMinutes),
+                          color: DS.onHero, onHero: true)
                 StatBlock(label: "الانطلاق المثالي",
-                          value: TimeFmt.twelve(departureMinutes), color: DS.gold)
+                          value: TimeFmt.twelve(departureMinutes),
+                          color: DS.onHeroGold, onHero: true)
                 StatBlock(label: "آخر انطلاق",
-                          value: TimeFmt.twelve(latestMinutes), color: DS.orange)
-                StatBlock(label: "التحضير", value: TimeFmt.twelve(s.startMinutes))
+                          value: TimeFmt.twelve(latestMinutes),
+                          color: DS.riskColorOnHero(.danger), onHero: true)
+                StatBlock(label: "التحضير", value: TimeFmt.twelve(s.startMinutes),
+                          color: DS.onHero, onHero: true)
             }
             Button {
                 openMaps()
@@ -87,14 +91,15 @@ struct MusterView: View {
                     .font(.subheadline.weight(.bold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
-                    .foregroundStyle(DS.gold)
-                    .overlay(RoundedRectangle(cornerRadius: 14)
-                        .stroke(DS.gold.opacity(0.4), lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius)
+                        .fill(DS.onHero.opacity(0.10)))
+                    .foregroundStyle(DS.onHeroGold)
+                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius)
+                        .stroke(DS.onHeroGold.opacity(0.45), lineWidth: 1))
             }
             .buttonStyle(.plain)
         }
-        .card()
+        .heroCard()
     }
 
     // MARK: paste message (no keyboard, first line only)
@@ -119,7 +124,8 @@ struct MusterView: View {
                     }
                 }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
             }
 
             HStack(spacing: 12) {
@@ -130,8 +136,8 @@ struct MusterView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.gold))
-                        .foregroundStyle(Color.black.opacity(0.85))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.gold))
+                        .foregroundStyle(DS.onGold)
                 }
                 .buttonStyle(.plain)
                 Button {
@@ -141,7 +147,8 @@ struct MusterView: View {
                         .font(.headline)
                         .padding(.horizontal, 22)
                         .padding(.vertical, 13)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                         .foregroundStyle(DS.beige)
                 }
                 .buttonStyle(.plain)
@@ -181,7 +188,8 @@ struct MusterView: View {
                     .multilineTextAlignment(.center)
                     .frame(width: 110)
                     .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     // Typing never applies a half-entered time; only a
                     // complete HHMM on submit / focus loss is applied.
                     .onChange(of: manualText) { _, new in
@@ -230,7 +238,8 @@ struct MusterView: View {
                 }
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+            .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -365,7 +374,7 @@ struct MusterView: View {
                         .font(.subheadline.weight(.bold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: 12)
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                             .fill(DS.red.opacity(0.15)))
                         .foregroundStyle(DS.red)
                 }
@@ -466,7 +475,8 @@ struct MusterView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
     }
 
     // MARK: live Saturday timeline
@@ -523,7 +533,7 @@ struct MusterView: View {
                     Image(systemName: stage.icon)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(isNext
-                                         ? Color.black.opacity(0.85) : DS.muted)
+                                         ? DS.onGold : DS.muted)
                 }
                 if !isLast {
                     Rectangle()
@@ -635,7 +645,8 @@ struct MusterView: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     .foregroundStyle(DS.beige)
             }
             .buttonStyle(.plain)
@@ -705,7 +716,7 @@ struct MusterView: View {
                     HStack(spacing: 10) {
                         TextField("غرض زيادة", text: $newCheckTitle)
                             .foregroundStyle(DS.beige).padding(10)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(DS.surface2))
+                            .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
                         Button("أضف") {
                             let clean = newCheckTitle.trimmingCharacters(in: .whitespaces)
                             guard !clean.isEmpty else { return }

@@ -10,7 +10,6 @@ struct UmuriApp: App {
             RootView()
                 .environmentObject(store)
                 .environment(\.layoutDirection, .rightToLeft)
-                .preferredColorScheme(.dark)
                 .tint(DS.gold)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { store.reload() }
@@ -46,6 +45,8 @@ struct RootView: View {
                 .tabItem { Label("المزيد", systemImage: "square.grid.2x2.fill") }
                 .tag(4)
         }
+        .toolbarBackground(DS.surface, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
         .overlay(alignment: .top) {
             if let toast = store.toastMessage {
                 HStack(spacing: 8) {
@@ -67,7 +68,7 @@ struct RootView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Capsule().fill(DS.surface2)
+                .background(Capsule().fill(DS.surface)
                     .overlay(Capsule().stroke(DS.line, lineWidth: 1)))
                 .padding(.top, 8)
                 .padding(.horizontal, 16)
@@ -96,7 +97,6 @@ struct RootView: View {
             QuickAddView()
                 .environmentObject(store)
                 .environment(\.layoutDirection, .rightToLeft)
-                .preferredColorScheme(.dark)
         }
     }
 }

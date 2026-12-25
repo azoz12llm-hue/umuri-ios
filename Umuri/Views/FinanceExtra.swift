@@ -21,7 +21,6 @@ func financeSheetWrap<Content: View>(store: Store,
     content()
         .environmentObject(store)
         .environment(\.layoutDirection, .rightToLeft)
-        .preferredColorScheme(.dark)
 }
 
 // MARK: - Quick college prep checklist
@@ -462,7 +461,8 @@ struct BillEditView: View {
                     Text("الاسم").font(.caption).foregroundStyle(DS.muted)
                     TextField("مثال: باقة النت", text: $name)
                         .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                 }
                 AmountField(label: sinking ? "مبلغ المخصص الدوري" : "المبلغ",
                             value: $amount)
@@ -595,7 +595,7 @@ struct PrepTemplateEditView: View {
                             get: { items[pair.offset].label },
                             set: { items[pair.offset].label = $0 }))
                             .foregroundStyle(DS.beige).padding(10)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(DS.surface2))
+                            .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
                         AmountField(label: "ريال", value: Binding(
                             get: { items[pair.offset].amount },
                             set: { items[pair.offset].amount = $0 }))
@@ -609,7 +609,7 @@ struct PrepTemplateEditView: View {
                 HStack(spacing: 10) {
                     TextField("بند جديد", text: $newLabel)
                         .foregroundStyle(DS.beige).padding(10)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(DS.surface2))
+                        .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
                     AmountField(label: "ريال", value: $newAmount)
                         .frame(width: 110)
                     Button("أضف") {
@@ -861,7 +861,7 @@ extension FinanceSettingsSection {
             HStack(spacing: 10) {
                 TextField("الفئة", text: $budgetCategory)
                     .foregroundStyle(DS.beige).padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14)
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                         .fill(DS.surface2))
                 AmountField(label: "الحد الشهري", value: $budgetLimit)
                     .frame(width: 130)
@@ -964,7 +964,8 @@ struct SeedImportView: View {
                     .foregroundStyle(DS.beige)
                     .scrollContentBackground(.hidden)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                 HStack(spacing: 12) {
                     Button("لصق من الحافظة") {
                         text = UIPasteboard.general.string ?? ""

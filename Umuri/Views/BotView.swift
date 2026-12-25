@@ -126,7 +126,8 @@ struct BotView: View {
                         Text("كلمة المرور").font(.caption).foregroundStyle(DS.muted)
                         SecureField("الباسورد", text: $password)
                             .foregroundStyle(DS.beige).padding(12)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                            .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     }
                     GoldButton(title: "حفظ وفتح الداشبورد", icon: "checkmark") {
                         let clean = address.trimmingCharacters(in: .whitespaces)
@@ -161,7 +162,8 @@ struct BotView: View {
                 .foregroundStyle(DS.beige).padding(12)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
         }
     }
 }

@@ -42,7 +42,8 @@ struct CustomTxnView: View {
                 Text("الوصف").font(.caption).foregroundStyle(DS.muted)
                 TextField("وش العملية؟", text: $title)
                     .foregroundStyle(DS.beige).padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
             }
             AmountField(label: "المبلغ بالريال", value: $amount)
 
@@ -88,7 +89,8 @@ struct CustomTxnView: View {
                                         }
                                     }
                                     .padding(12)
-                                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -252,7 +254,8 @@ struct SMSPasteView: View {
                     .foregroundStyle(DS.beige)
                     .scrollContentBackground(.hidden)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                 HStack(spacing: 10) {
                     Button("لصق من الحافظة") {
                         text = UIPasteboard.general.string ?? ""
@@ -658,7 +661,6 @@ struct DebtDetailView: View {
             DebtEditView(debt: debt)
                 .environmentObject(store)
                 .environment(\.layoutDirection, .rightToLeft)
-                .preferredColorScheme(.dark)
         }
     }
 
@@ -717,7 +719,8 @@ struct DebtEditView: View {
                 Text("لمين؟ (شخص أو شركة)").font(.caption).foregroundStyle(DS.muted)
                 TextField("الاسم", text: $name)
                     .foregroundStyle(DS.beige).padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
             }
             AmountField(label: "إجمالي الدين", value: $total)
             AmountField(label: "القسط الشهري (اختياري)", value: $installment)
@@ -744,7 +747,8 @@ struct DebtEditView: View {
                 Text("ملاحظة").font(.caption).foregroundStyle(DS.muted)
                 TextField("اختياري", text: $note)
                     .foregroundStyle(DS.beige).padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
             }
             GoldButton(title: "حفظ", icon: "checkmark") {
                 let clean = name.trimmingCharacters(in: .whitespaces)

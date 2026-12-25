@@ -96,27 +96,27 @@ struct HomeView: View {
                     HStack(spacing: 3) {
                         Text("تقدر تصرف اليوم")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.muted)
+                            .foregroundStyle(DS.onHeroMuted)
                         Image(systemName: "chevron.left")
                             .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(DS.gold.opacity(0.85))
+                            .foregroundStyle(DS.onHeroGold)
                     }
                     Text(Money.fmt(data.spendTodayHeadline,
                                    hide: data.hideAmounts))
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(DS.emerald)
+                        .foregroundStyle(DS.onHero)
                         .contentTransition(.numericText())
                         .animation(.snappy, value: data.spendTodayHeadline)
                     Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · \(data.riskLevel.title) · اضغط للتفصيل")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(DS.riskColor(data.riskLevel))
+                        .foregroundStyle(DS.riskColorOnHero(data.riskLevel))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .card()
+            .heroCard()
             .accessibilityLabel("تقدر تصرف اليوم، اضغط للتفصيل")
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -157,7 +157,7 @@ struct HomeView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DS.gold)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .card(padding: 14)
+                    .noticeCard(padding: 14)
             }
             if !data.setupDone {
                 EmptyState(icon: "wallet.pass",
@@ -229,7 +229,7 @@ struct HomeView: View {
                           value: TimeFmt.twelve(departureMinutes))
             }
         }
-        .card()
+        .noticeCard()
     }
 
     private var quickActions: some View {
@@ -254,9 +254,9 @@ struct HomeView: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 13)
-                .background(RoundedRectangle(cornerRadius: 16).fill(DS.surface2))
+                .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
                 .foregroundStyle(DS.beige)
-                .overlay(RoundedRectangle(cornerRadius: 16)
+                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius)
                     .stroke(DS.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
@@ -378,7 +378,8 @@ struct QuickAddView: View {
                         TextField(kind == 0 ? "مثال: قهوة" : "اكتب هنا", text: $title)
                             .foregroundStyle(DS.beige)
                             .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                            .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
                     }
 
                     if kind < 2 {

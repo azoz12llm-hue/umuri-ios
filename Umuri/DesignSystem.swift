@@ -93,9 +93,19 @@ struct StatBlock: View {
     let label: String
     let value: String
     var color: Color = DS.beige
+    /// Shows a small chevron hinting the block opens a detail sheet.
+    var tappable: Bool = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(DS.muted)
+            HStack(spacing: 3) {
+                Text(label).font(.caption).foregroundStyle(DS.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                if tappable {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(DS.gold.opacity(0.85))
+                }
+            }
             Text(value)
                 .font(.system(.title3, design: .rounded).weight(.bold))
                 .monospacedDigit()

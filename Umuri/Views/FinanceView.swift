@@ -10,6 +10,7 @@ struct FinanceView: View {
     @State private var showReconcile = false
     @State private var showPayday = false
     @State private var editingPresets = false
+    @State private var detail: FinanceDetail? = nil
 
     private var data: AppData { store.data }
 
@@ -73,6 +74,11 @@ struct FinanceView: View {
             .sheet(isPresented: $editingPresets) {
                 financeSheetWrap(store: store) { PresetsEditView() }
             }
+            .sheet(item: $detail) { item in
+                financeSheetWrap(store: store) { FinanceDetailView(detail: item) }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -87,7 +93,7 @@ struct FinanceView: View {
             dueAlerts
             quickActions
             presetsSection
-            FinanceCharts()
+            FinanceCharts(onDetail: { detail = $0 })
         }
     }
 
@@ -137,66 +143,91 @@ struct FinanceView: View {
         VStack(spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("الرصيد الفعلي").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(data.balance, hide: data.hideAmounts))
-                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(DS.beige)
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: data.balance)
+                    Button { detail = .balance } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 3) {
+                                Text("الرصيد الفعلي").font(.caption)
+                                    .foregroundStyle(DS.muted)
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(DS.gold.opacity(0.85))
+                            }
+                            Text(Money.fmt(data.balance, hide: data.hideAmounts))
+                                .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                                .monospacedDigit()
+                                .foregroundStyle(DS.beige)
+                                .contentTransition(.numericText())
+                                .animation(.snappy, value: data.balance)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     Button("تسوية مع البنك") { showReconcile = true }
                         .font(.caption.weight(.bold)).foregroundStyle(DS.gold)
                 }
                 Spacer()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("باقي على راتب يوم \(data.salaryDay)")
-                        .font(.caption).foregroundStyle(DS.muted)
-                    Text(data.daysToSalary() == 0
-                         ? "اليوم"
-                         : "\(data.daysToSalary()) يوم")
-                        .font(.system(.title2, design: .rounded).weight(.bold))
-                        .monospacedDigit().foregroundStyle(DS.gold)
-                    Text("تحضيرات متبقية: \(data.upcomingPrepCount)")
-                        .font(.caption2).foregroundStyle(DS.muted)
+                Button { detail = .salary } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 3) {
+                            Text("باقي على راتب يوم \(data.salaryDay)")
+                                .font(.caption).foregroundStyle(DS.muted)
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(DS.gold.opacity(0.85))
+                        }
+                        Text(data.daysToSalary() == 0
+                             ? "اليوم"
+                             : "\(data.daysToSalary()) يوم")
+                            .font(.system(.title2, design: .rounded).weight(.bold))
+                            .monospacedDigit().foregroundStyle(DS.gold)
+                        Text("تحضيرات متبقية: \(data.upcomingPrepCount)")
+                            .font(.caption2).foregroundStyle(DS.muted)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
 
             splitBar
 
             HStack(spacing: 12) {
-                StatBlock(label: "متاح للصرف بأمان",
-                          value: Money.fmt(data.safeAvailable, hide: data.hideAmounts),
-                          color: DS.emerald)
-                StatBlock(label: "محجوز تلقائياً",
-                          value: Money.fmt(data.totalReserved, hide: data.hideAmounts),
-                          color: DS.amber)
-                StatBlock(label: "فائض للديون والأمان",
-                          value: Money.fmt(data.surplusCarried, hide: data.hideAmounts),
-                          color: data.surplusCarried >= 0 ? DS.gold : DS.red)
+                tappableStat(.safe, label: "متاح للصرف بأمان",
+                             value: Money.fmt(data.safeAvailable, hide: data.hideAmounts),
+                             color: DS.emerald)
+                tappableStat(.reserved, label: "محجوز تلقائياً",
+                             value: Money.fmt(data.totalReserved, hide: data.hideAmounts),
+                             color: DS.amber)
+                tappableStat(.surplus, label: "فائض للديون والأمان",
+                             value: Money.fmt(data.surplusCarried, hide: data.hideAmounts),
+                             color: data.surplusCarried >= 0 ? DS.gold : DS.red)
             }
 
             VStack(spacing: 6) {
                 reservedLine("تحضيرات الكلية (\(data.upcomingPrepCount))",
-                             data.prepReserved)
-                reservedLine("فواتير قبل الراتب", data.billsReserved)
-                reservedLine("مخصصات ادخار", data.sinkingReserved)
+                             data.prepReserved, detail: .prepReserved)
+                reservedLine("فواتير قبل الراتب", data.billsReserved,
+                             detail: .billsReserved)
+                reservedLine("مخصصات ادخار", data.sinkingReserved,
+                             detail: .sinkingReserved)
                 if data.manualReservationsTotal > 0 {
-                    reservedLine("محجوزات يدوية", data.manualReservationsTotal)
+                    reservedLine("محجوزات يدوية", data.manualReservationsTotal,
+                                 detail: .manualReserved)
                 }
             }
 
             HStack(spacing: 12) {
-                StatBlock(label: "سقفك اليومي",
-                          value: Money.fmt(data.dailyCap, hide: data.hideAmounts),
-                          color: DS.riskColor(data.riskLevel))
-                StatBlock(label: "سقف الويكند",
-                          value: Money.fmt(data.weekendDailyCap,
-                                           hide: data.hideAmounts),
-                          color: DS.emerald)
-                StatBlock(label: "مؤشر الخطر", value: data.riskLevel.title,
-                          color: DS.riskColor(data.riskLevel))
-                StatBlock(label: "كاش",
-                          value: Money.fmt(data.cashBalance, hide: data.hideAmounts))
+                tappableStat(.dailyCap, label: "سقفك اليومي",
+                             value: Money.fmt(data.dailyCap, hide: data.hideAmounts),
+                             color: DS.riskColor(data.riskLevel))
+                tappableStat(.weekendCap, label: "سقف الويكند",
+                             value: Money.fmt(data.weekendDailyCap,
+                                              hide: data.hideAmounts),
+                             color: DS.emerald)
+                tappableStat(.risk, label: "مؤشر الخطر",
+                             value: data.riskLevel.title,
+                             color: DS.riskColor(data.riskLevel))
+                tappableStat(.cash, label: "كاش",
+                             value: Money.fmt(data.cashBalance, hide: data.hideAmounts))
             }
             Text("سقف الويكند = المتاح موزعاً على \(data.remainingWeekendDaysUntilSalary) يوم ويكند (خميس/جمعة/سبت) باقية قبل الراتب.")
                 .font(.caption2).foregroundStyle(DS.muted)
@@ -211,14 +242,31 @@ struct FinanceView: View {
         )
     }
 
-    private func reservedLine(_ title: String, _ amount: Double) -> some View {
-        HStack {
-            Text(title).font(.caption).foregroundStyle(DS.muted)
-            Spacer()
-            Text(Money.fmt(amount, hide: data.hideAmounts))
-                .font(.caption.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(DS.beige)
+    private func tappableStat(_ target: FinanceDetail, label: String,
+                              value: String, color: Color = DS.beige) -> some View {
+        Button { detail = target } label: {
+            StatBlock(label: label, value: value, color: color, tappable: true)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+    }
+
+    private func reservedLine(_ title: String, _ amount: Double,
+                              detail target: FinanceDetail) -> some View {
+        Button { detail = target } label: {
+            HStack(spacing: 4) {
+                Text(title).font(.caption).foregroundStyle(DS.muted)
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(DS.gold.opacity(0.85))
+                Spacer()
+                Text(Money.fmt(amount, hide: data.hideAmounts))
+                    .font(.caption.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(DS.beige)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var splitBar: some View {

@@ -3,6 +3,8 @@ import Charts
 
 struct FinanceCharts: View {
     @EnvironmentObject var store: Store
+    /// Opens the interactive detail sheet for a tapped number.
+    var onDetail: (FinanceDetail) -> Void = { _ in }
     private var data: AppData { store.data }
 
     var body: some View {
@@ -131,16 +133,23 @@ struct FinanceCharts: View {
                     .frame(width: 140, height: 140)
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(Array(totals.prefix(6).enumerated()), id: \.offset) { pair in
-                            HStack(spacing: 7) {
-                                Circle().fill(palette[pair.offset % palette.count])
-                                    .frame(width: 9, height: 9)
-                                Text(pair.element.0).font(.caption)
-                                    .foregroundStyle(DS.beige).lineLimit(1)
-                                Spacer()
-                                Text("\(Int(pair.element.1 / sum * 100))٪")
-                                    .font(.caption.weight(.bold)).monospacedDigit()
-                                    .foregroundStyle(DS.muted)
+                            Button { onDetail(.category(pair.element.0)) } label: {
+                                HStack(spacing: 7) {
+                                    Circle().fill(palette[pair.offset % palette.count])
+                                        .frame(width: 9, height: 9)
+                                    Text(pair.element.0).font(.caption)
+                                        .foregroundStyle(DS.beige).lineLimit(1)
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(DS.gold.opacity(0.85))
+                                    Spacer()
+                                    Text("\(Int(pair.element.1 / sum * 100))٪")
+                                        .font(.caption.weight(.bold)).monospacedDigit()
+                                        .foregroundStyle(DS.muted)
+                                }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -156,16 +165,16 @@ struct FinanceCharts: View {
             Text("هذا الشهر").font(.subheadline.weight(.semibold))
                 .foregroundStyle(DS.beige)
             HStack(spacing: 12) {
-                StatBlock(label: "الإيداعات",
-                          value: Money.fmt(data.monthIncome, hide: data.hideAmounts),
-                          color: DS.emerald)
-                StatBlock(label: "المصاريف",
-                          value: Money.fmt(data.monthExpenses, hide: data.hideAmounts),
-                          color: DS.orange)
-                StatBlock(label: "الصافي",
-                          value: Money.fmt(data.monthIncome - data.monthExpenses,
-                                           hide: data.hideAmounts),
-                          color: data.monthIncome >= data.monthExpenses ? DS.emerald : DS.red)
+                tappableStat(.monthIncome, label: "الإيداعات",
+                             value: Money.fmt(data.monthIncome, hide: data.hideAmounts),
+                             color: DS.emerald)
+                tappableStat(.monthExpenses, label: "المصاريف",
+                             value: Money.fmt(data.monthExpenses, hide: data.hideAmounts),
+                             color: DS.orange)
+                tappableStat(.monthNet, label: "الصافي",
+                             value: Money.fmt(data.monthIncome - data.monthExpenses,
+                                              hide: data.hideAmounts),
+                             color: data.monthIncome >= data.monthExpenses ? DS.emerald : DS.red)
             }
             let ratio = data.monthIncome > 0
                 ? min(data.monthExpenses / data.monthIncome, 1) : 0
@@ -177,5 +186,14 @@ struct FinanceCharts: View {
             }
         }
         .card()
+    }
+
+    private func tappableStat(_ target: FinanceDetail, label: String,
+                              value: String, color: Color = DS.beige) -> some View {
+        Button { onDetail(target) } label: {
+            StatBlock(label: label, value: value, color: color, tappable: true)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

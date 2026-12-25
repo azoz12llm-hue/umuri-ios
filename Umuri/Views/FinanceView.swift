@@ -2,10 +2,13 @@ import SwiftUI
 
 struct FinanceView: View {
     @EnvironmentObject var store: Store
+    @State private var segment = 0   // 0 overview, 1 debts, 2 log/settings
     @State private var showCustom = false
     @State private var showWhatIf = false
     @State private var showSMS = false
-    @State private var showRollover = false
+    @State private var showPrep = false
+    @State private var showReconcile = false
+    @State private var showPayday = false
     @State private var editingPresets = false
 
     private var data: AppData { store.data }
@@ -14,21 +17,22 @@ struct FinanceView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    if !data.setupDone { SetupCard() }
-                    riskBanner
-                    summaryCard
-                    presetsSection
-                    HStack(spacing: 12) {
-                        actionButton("مصروف / إيداع", "plus.circle.fill") { showCustom = true }
-                        actionButton("لو شريت؟", "questionmark.circle.fill") { showWhatIf = true }
+                    Picker("القسم", selection: $segment) {
+                        Text("نظرة عامة").tag(0)
+                        Text("الديون والالتزامات").tag(1)
+                        Text("السجل والإعدادات").tag(2)
                     }
-                    actionButton("لصق رسالة البنك", "message.fill") { showSMS = true }
-                    ReservationsSection()
-                    DebtsSection()
-                    FinanceCharts()
-                    TransactionsSection()
-                    GoldButton(title: "نزل الراتب الجديد", icon: "banknote.fill") {
-                        showRollover = true
+                    .pickerStyle(.segmented)
+
+                    if segment == 0 {
+                        overview
+                    } else if segment == 1 {
+                        DebtsSection()
+                        BillsSection()
+                        ReservationsSection()
+                    } else {
+                        TransactionsSection()
+                        FinanceSettingsSection()
                     }
                 }
                 .padding(16)
@@ -36,27 +40,268 @@ struct FinanceView: View {
             .screenBG()
             .navigationTitle("المالية")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showCustom) { sheetWrap { CustomTxnView() } }
-            .sheet(isPresented: $showWhatIf) { sheetWrap { WhatIfView() } }
-            .sheet(isPresented: $showSMS) { sheetWrap { SMSPasteView() } }
-            .sheet(isPresented: $editingPresets) { sheetWrap { PresetsEditView() } }
-            .confirmationDialog("تأكيد نزول الراتب", isPresented: $showRollover,
-                                titleVisibility: .visible) {
-                Button("تأكيد: أضف \(Money.fmt(data.salaryAmount)) وجهّز التزامات الشهر") {
-                    salaryRollover()
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        store.data.hideAmounts.toggle()
+                    } label: {
+                        Image(systemName: data.hideAmounts
+                              ? "eye.slash.fill" : "eye.fill")
+                            .foregroundStyle(DS.gold)
+                    }
                 }
-                Button("إلغاء", role: .cancel) {}
-            } message: {
-                Text("بيضاف الراتب لرصيدك، وتتجهز محجوزات من التزاماتك المتكررة وأقساط ديونك.")
+            }
+            .sheet(isPresented: $showCustom) {
+                financeSheetWrap(store: store) { CustomTxnView() }
+            }
+            .sheet(isPresented: $showWhatIf) {
+                financeSheetWrap(store: store) { WhatIfView() }
+            }
+            .sheet(isPresented: $showSMS) {
+                financeSheetWrap(store: store) { SMSPasteView() }
+            }
+            .sheet(isPresented: $showPrep) {
+                financeSheetWrap(store: store) { PrepChecklistView() }
+            }
+            .sheet(isPresented: $showReconcile) {
+                financeSheetWrap(store: store) { ReconcileView() }
+            }
+            .sheet(isPresented: $showPayday) {
+                financeSheetWrap(store: store) { PaydayWizardView() }
+            }
+            .sheet(isPresented: $editingPresets) {
+                financeSheetWrap(store: store) { PresetsEditView() }
             }
         }
     }
 
-    private func sheetWrap<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .environmentObject(store)
-            .environment(\.layoutDirection, .rightToLeft)
-            .preferredColorScheme(.dark)
+    // MARK: overview
+
+    private var overview: some View {
+        VStack(spacing: 16) {
+            if !data.setupDone { SetupCard() }
+            vacationRow
+            if data.isSalaryDay { salaryDayBanner }
+            pocketsCard
+            dueAlerts
+            quickActions
+            presetsSection
+            FinanceCharts()
+        }
+    }
+
+    private var vacationRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: data.vacationMode ? "sun.max.fill" : "briefcase.fill")
+                .foregroundStyle(DS.gold)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("وضع الإجازة").font(.headline).foregroundStyle(DS.beige)
+                Text(data.vacationMode
+                     ? "حجز التحضير والحلاقة متوقف، المتاح أعلى"
+                     : "فعّله بالإجازة ويتوقف حجز بنود الكلية")
+                    .font(.caption).foregroundStyle(DS.muted)
+            }
+            Spacer()
+            Toggle("", isOn: Binding(get: { data.vacationMode },
+                                     set: { store.data.vacationMode = $0 }))
+                .labelsHidden()
+                .tint(DS.gold)
+        }
+        .card(padding: 14)
+    }
+
+    private var salaryDayBanner: some View {
+        Button { showPayday = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "banknote.fill")
+                    .font(.title2).foregroundStyle(DS.emerald)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("اليوم يوم الراتب").font(.headline).foregroundStyle(DS.beige)
+                    Text("افتح معالج الراتب ووزّع شهرك بضغطة")
+                        .font(.caption).foregroundStyle(DS.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.left").foregroundStyle(DS.muted)
+            }
+            .padding(16)
+            .background(RoundedRectangle(cornerRadius: 20)
+                .fill(DS.emerald.opacity(0.13)))
+            .overlay(RoundedRectangle(cornerRadius: 20)
+                .stroke(DS.emerald.opacity(0.45), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pocketsCard: some View {
+        VStack(spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("الرصيد الفعلي").font(.caption).foregroundStyle(DS.muted)
+                    Text(Money.fmt(data.balance, hide: data.hideAmounts))
+                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(DS.beige)
+                    Button("تسوية مع البنك") { showReconcile = true }
+                        .font(.caption.weight(.bold)).foregroundStyle(DS.gold)
+                }
+                Spacer()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("باقي على راتب يوم \(data.salaryDay)")
+                        .font(.caption).foregroundStyle(DS.muted)
+                    Text(data.daysToSalary() == 0
+                         ? "اليوم"
+                         : "\(data.daysToSalary()) يوم")
+                        .font(.system(.title2, design: .rounded).weight(.bold))
+                        .monospacedDigit().foregroundStyle(DS.gold)
+                    Text("تحضيرات متبقية: \(data.upcomingPrepCount)")
+                        .font(.caption2).foregroundStyle(DS.muted)
+                }
+            }
+
+            splitBar
+
+            HStack(spacing: 12) {
+                StatBlock(label: "متاح للصرف بأمان",
+                          value: Money.fmt(data.safeAvailable, hide: data.hideAmounts),
+                          color: DS.emerald)
+                StatBlock(label: "محجوز تلقائياً",
+                          value: Money.fmt(data.totalReserved, hide: data.hideAmounts),
+                          color: DS.amber)
+                StatBlock(label: "فائض للديون والأمان",
+                          value: Money.fmt(data.surplusCarried, hide: data.hideAmounts),
+                          color: data.surplusCarried >= 0 ? DS.gold : DS.red)
+            }
+
+            VStack(spacing: 6) {
+                reservedLine("تحضيرات الكلية (\(data.upcomingPrepCount))",
+                             data.prepReserved)
+                reservedLine("فواتير قبل الراتب", data.billsReserved)
+                reservedLine("مخصصات ادخار", data.sinkingReserved)
+                if data.manualReservationsTotal > 0 {
+                    reservedLine("محجوزات يدوية", data.manualReservationsTotal)
+                }
+            }
+
+            HStack(spacing: 12) {
+                StatBlock(label: "سقفك اليومي",
+                          value: Money.fmt(data.dailyCap, hide: data.hideAmounts),
+                          color: DS.riskColor(data.riskLevel))
+                StatBlock(label: "مؤشر الخطر", value: data.riskLevel.title,
+                          color: DS.riskColor(data.riskLevel))
+                StatBlock(label: "كاش",
+                          value: Money.fmt(data.cashBalance, hide: data.hideAmounts))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(DS.navySurface)
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(DS.emerald.opacity(0.25), lineWidth: 1))
+        )
+    }
+
+    private func reservedLine(_ title: String, _ amount: Double) -> some View {
+        HStack {
+            Text(title).font(.caption).foregroundStyle(DS.muted)
+            Spacer()
+            Text(Money.fmt(amount, hide: data.hideAmounts))
+                .font(.caption.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(DS.beige)
+        }
+    }
+
+    private var splitBar: some View {
+        let total = max(data.balance, 1)
+        let safeFrac = min(max(data.safeAvailable / total, 0), 1)
+        let reservedFrac = min(max(data.totalReserved / total, 0), 1 - safeFrac)
+        let surplusFrac = max(1 - safeFrac - reservedFrac, 0)
+        return GeometryReader { geo in
+            HStack(spacing: 2) {
+                RoundedRectangle(cornerRadius: 6).fill(DS.emerald)
+                    .frame(width: geo.size.width * safeFrac)
+                RoundedRectangle(cornerRadius: 6).fill(DS.amber)
+                    .frame(width: geo.size.width * reservedFrac)
+                RoundedRectangle(cornerRadius: 6).fill(DS.gold)
+                    .frame(width: geo.size.width * surplusFrac)
+            }
+        }
+        .frame(height: 12)
+    }
+
+    // MARK: due bill alerts (prompt mode)
+
+    private var dueBills: [RecurringBill] {
+        data.bills.filter { bill in
+            bill.active && bill.deductionMode == "prompt"
+                && !(data.vacationMode && bill.pauseInVacation)
+                && bill.daysUntilDue <= bill.autoPromptBeforeDays
+        }
+        .sorted { $0.daysUntilDue < $1.daysUntilDue }
+    }
+
+    private var dueAlerts: some View {
+        Group {
+            if !dueBills.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle(title: "مستحق قريباً")
+                    ForEach(dueBills) { bill in
+                        HStack(spacing: 12) {
+                            Image(systemName: "bell.badge.fill")
+                                .foregroundStyle(DS.amber)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(bill.name).foregroundStyle(DS.beige)
+                                Text(dueText(bill))
+                                    .font(.caption).foregroundStyle(DS.muted)
+                            }
+                            Spacer()
+                            Text(Money.fmt(bill.amount, hide: data.hideAmounts))
+                                .monospacedDigit().foregroundStyle(DS.beige)
+                            Button("تم السداد") {
+                                store.payBill(id: bill.id)
+                                Haptics.success()
+                            }
+                            .font(.subheadline.weight(.bold))
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Capsule().fill(DS.gold))
+                            .foregroundStyle(Color.black.opacity(0.85))
+                        }
+                        .card(padding: 14)
+                    }
+                }
+            }
+        }
+    }
+
+    private func dueText(_ bill: RecurringBill) -> String {
+        let days = bill.daysUntilDue
+        if days < 0 { return "متأخرة \(abs(days)) يوم" }
+        if days == 0 { return "تستحق اليوم" }
+        return "تستحق بعد \(days) يوم"
+    }
+
+    // MARK: quick actions
+
+    private var quickActions: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                actionButton("تحضير الأسبوع", "checklist") { showPrep = true }
+                actionButton("مصروف / إيداع", "plus.circle.fill") { showCustom = true }
+            }
+            HStack(spacing: 12) {
+                actionButton("يمدي ولا لا؟", "questionmark.circle.fill") {
+                    showWhatIf = true
+                }
+                actionButton("تسوية الرصيد", "arrow.left.arrow.right") {
+                    showReconcile = true
+                }
+            }
+            HStack(spacing: 12) {
+                actionButton("لصق رسالة البنك", "message.fill") { showSMS = true }
+                actionButton("نزل الراتب", "banknote.fill") { showPayday = true }
+            }
+        }
     }
 
     private func actionButton(_ title: String, _ icon: String,
@@ -74,87 +319,6 @@ struct FinanceView: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
-    }
-
-    private var riskBanner: some View {
-        let risk = data.riskLevel
-        let color = DS.riskColor(risk)
-        return HStack(spacing: 12) {
-            Image(systemName: risk == .excellent ? "checkmark.shield.fill"
-                  : risk == .caution ? "exclamationmark.triangle.fill"
-                  : "exclamationmark.octagon.fill")
-                .font(.title2)
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(risk.title).font(.headline).foregroundStyle(color)
-                Text(risk.message).font(.subheadline).foregroundStyle(DS.beige)
-            }
-            Spacer()
-        }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20).fill(color.opacity(0.13)))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(color.opacity(0.45), lineWidth: 1))
-    }
-
-    private var summaryCard: some View {
-        VStack(spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("الرصيد الفعلي").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(data.balance, hide: data.hideAmounts))
-                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(DS.beige)
-                }
-                Spacer()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("سقفك اليومي").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(data.dailyCap, hide: data.hideAmounts))
-                        .font(.system(.title2, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(DS.riskColor(data.riskLevel))
-                    Text("لين راتب يوم \(data.salaryDay) · باقي \(data.daysToSalary()) يوم")
-                        .font(.caption2).foregroundStyle(DS.muted)
-                }
-            }
-            splitBar
-            HStack(spacing: 12) {
-                StatBlock(label: "حر", value: Money.fmt(data.freeBalance, hide: data.hideAmounts),
-                          color: DS.emerald)
-                StatBlock(label: "درع الطوارئ", value: Money.fmt(data.buffer, hide: data.hideAmounts),
-                          color: DS.gold)
-                StatBlock(label: "محجوزات", value: Money.fmt(data.reservationsTotal, hide: data.hideAmounts),
-                          color: DS.amber)
-                StatBlock(label: "كاش", value: Money.fmt(data.cashBalance, hide: data.hideAmounts))
-            }
-            HStack {
-                Text("توقعك يوم الراتب بنفس وتيرتك:")
-                    .font(.caption).foregroundStyle(DS.muted)
-                Spacer()
-                Text(Money.fmt(data.forecastAtSalary, hide: data.hideAmounts))
-                    .font(.subheadline.weight(.bold)).monospacedDigit()
-                    .foregroundStyle(data.forecastAtSalary >= 0 ? DS.emerald : DS.red)
-            }
-        }
-        .card()
-    }
-
-    private var splitBar: some View {
-        let total = max(data.balance, 1)
-        let freeFrac = min(max(data.freeBalance / total, 0), 1)
-        let bufferFrac = min(max(data.buffer / total, 0), 1 - freeFrac)
-        let reservedFrac = max(1 - freeFrac - bufferFrac, 0)
-        return GeometryReader { geo in
-            HStack(spacing: 2) {
-                RoundedRectangle(cornerRadius: 6).fill(DS.emerald)
-                    .frame(width: geo.size.width * freeFrac)
-                RoundedRectangle(cornerRadius: 6).fill(DS.gold)
-                    .frame(width: geo.size.width * bufferFrac)
-                RoundedRectangle(cornerRadius: 6).fill(DS.amber)
-                    .frame(width: geo.size.width * reservedFrac)
-            }
-        }
-        .frame(height: 12)
     }
 
     private var presetsSection: some View {
@@ -190,27 +354,6 @@ struct FinanceView: View {
             }
         }
     }
-
-    private func salaryRollover() {
-        let salary = data.salaryAmount
-        let recurring = data.recurring
-        let installments = data.debts.filter { !$0.isCompleted && $0.installment > 0 && !$0.owedToMe }
-        store.record(amount: salary, title: "نزول الراتب", category: "راتب",
-                     source: "راتب") { d in
-            d.balance += salary
-            for item in recurring {
-                d.reservations.append(Reservation(title: item.title, amount: item.amount,
-                                                  category: "التزامات"))
-            }
-            for debt in installments {
-                d.reservations.append(Reservation(
-                    title: "قسط \(debt.name)",
-                    amount: min(debt.installment, debt.remaining),
-                    category: "ديون وأقساط"))
-            }
-        }
-        Haptics.success()
-    }
 }
 
 // MARK: - First-run setup
@@ -226,11 +369,11 @@ struct SetupCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("جهّز ماليتك", systemImage: "sparkles")
                 .font(.headline).foregroundStyle(DS.gold)
-            Text("حط أرقامك الحالية مرة وحدة، وكلها تنحفظ على جهازك بس.")
+            Text("حط أرقامك الحالية مرة وحدة، أو استوردها JSON من السجل والإعدادات. كلها تنحفظ على جهازك بس.")
                 .font(.subheadline).foregroundStyle(DS.muted)
             AmountField(label: "رصيدك الفعلي بالحساب", value: $balance)
             AmountField(label: "راتبك الشهري (ينزل يوم \(store.data.salaryDay))", value: $salary)
-            AmountField(label: "درع الطوارئ اللي ما تبي تلمسه", value: $buffer)
+            AmountField(label: "هدف رصيد الأمان", value: $buffer)
             AmountField(label: "كاش معك (اختياري)", value: $cash)
             GoldButton(title: "ابدأ", icon: "checkmark") {
                 store.record(amount: 0, title: "تهيئة المالية", category: "تعديل",
@@ -248,7 +391,7 @@ struct SetupCard: View {
     }
 }
 
-// MARK: - Reservations
+// MARK: - Manual reservations
 
 struct ReservationsSection: View {
     @EnvironmentObject var store: Store
@@ -257,11 +400,12 @@ struct ReservationsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: "المحجوزات القادمة", actionTitle: "إضافة") { showAdd = true }
+            SectionTitle(title: "محجوزات يدوية إضافية", actionTitle: "إضافة") {
+                showAdd = true
+            }
             if store.data.reservations.isEmpty {
-                EmptyState(icon: "lock",
-                           title: "ما عندك محجوزات",
-                           message: "احجز مبالغ التزاماتك الجاية عشان رصيدك الحر يكون صادق.")
+                Text("المحجوزات الأساسية تنحسب تلقائياً بالمظاريف. هذي لأي مبلغ إضافي تبي تعزله بنفسك.")
+                    .font(.subheadline).foregroundStyle(DS.muted)
             } else {
                 VStack(spacing: 0) {
                     ForEach(store.data.reservations) { r in
@@ -269,7 +413,8 @@ struct ReservationsSection: View {
                             Button {
                                 toggleSpent(r)
                             } label: {
-                                Image(systemName: r.spent ? "checkmark.circle.fill" : "circle")
+                                Image(systemName: r.spent
+                                      ? "checkmark.circle.fill" : "circle")
                                     .font(.title3)
                                     .foregroundStyle(r.spent ? DS.emerald : DS.muted)
                             }
@@ -297,16 +442,10 @@ struct ReservationsSection: View {
             }
         }
         .sheet(isPresented: $showAdd) {
-            ReservationEditView(reservation: nil)
-                .environmentObject(store)
-                .environment(\.layoutDirection, .rightToLeft)
-                .preferredColorScheme(.dark)
+            financeSheetWrap(store: store) { ReservationEditView(reservation: nil) }
         }
         .sheet(item: $editing) { r in
-            ReservationEditView(reservation: r)
-                .environmentObject(store)
-                .environment(\.layoutDirection, .rightToLeft)
-                .preferredColorScheme(.dark)
+            financeSheetWrap(store: store) { ReservationEditView(reservation: r) }
         }
     }
 
@@ -340,65 +479,81 @@ struct ReservationEditView: View {
     @State private var amount: Double = 0
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("العنوان").font(.caption).foregroundStyle(DS.muted)
-                    TextField("مثال: تحضير الكلية أسبوع", text: $title)
-                        .foregroundStyle(DS.beige).padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+        financeSheet(title: reservation == nil ? "محجوز جديد" : "تعديل محجوز") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("العنوان").font(.caption).foregroundStyle(DS.muted)
+                TextField("مثال: مخصص استثمار", text: $title)
+                    .foregroundStyle(DS.beige).padding(12)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+            }
+            AmountField(label: "المبلغ المحجوز", value: $amount)
+            GoldButton(title: "حفظ", icon: "checkmark") {
+                let clean = title.trimmingCharacters(in: .whitespaces)
+                guard !clean.isEmpty, amount > 0 else { return }
+                if let r = reservation,
+                   let i = store.data.reservations.firstIndex(where: { $0.id == r.id }) {
+                    store.data.reservations[i].title = clean
+                    store.data.reservations[i].amount = amount
+                } else {
+                    store.data.reservations.append(
+                        Reservation(title: clean, amount: amount))
                 }
-                AmountField(label: "المبلغ المحجوز", value: $amount)
-                GoldButton(title: "حفظ", icon: "checkmark") {
-                    let clean = title.trimmingCharacters(in: .whitespaces)
-                    guard !clean.isEmpty, amount > 0 else { return }
-                    if let r = reservation,
-                       let i = store.data.reservations.firstIndex(where: { $0.id == r.id }) {
-                        store.data.reservations[i].title = clean
-                        store.data.reservations[i].amount = amount
-                    } else {
-                        store.data.reservations.append(
-                            Reservation(title: clean, amount: amount))
-                    }
+                dismiss()
+            }
+            if let r = reservation {
+                Button(role: .destructive) {
+                    store.data.reservations.removeAll { $0.id == r.id }
                     dismiss()
+                } label: {
+                    Text("حذف البند").font(.headline)
+                        .frame(maxWidth: .infinity)
                 }
-                if let r = reservation {
-                    Button(role: .destructive) {
-                        store.data.reservations.removeAll { $0.id == r.id }
-                        dismiss()
-                    } label: {
-                        Text("حذف البند").font(.headline)
-                    }
-                }
-                Spacer()
             }
-            .padding(16)
-            .screenBG()
-            .navigationTitle(reservation == nil ? "محجوز جديد" : "تعديل محجوز")
-            .navigationBarTitleDisplayMode(.inline)
-            .onAppear {
-                if let r = reservation { title = r.title; amount = r.amount }
-            }
+        }
+        .onAppear {
+            if let r = reservation { title = r.title; amount = r.amount }
         }
     }
 }
 
-// MARK: - Transactions log
+// MARK: - Transactions log (filterable)
 
 struct TransactionsSection: View {
     @EnvironmentObject var store: Store
     @State private var undoCandidate: Txn? = nil
+    @State private var filter = "الكل"
+
+    private let filters = ["الكل", "مصاريف", "إيداعات", "ديون", "فواتير", "تحضير"]
+
+    private var shown: [Txn] {
+        let all = Array(store.data.transactions.reversed())
+        switch filter {
+        case "مصاريف": return all.filter { $0.amount < 0 }
+        case "إيداعات": return all.filter { $0.amount > 0 }
+        case "ديون": return all.filter { $0.category == "ديون وأقساط" }
+        case "فواتير": return all.filter { $0.category == "فواتير" }
+        case "تحضير": return all.filter { $0.category == "تحضير الكلية" }
+        default: return all
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "سجل العمليات")
-            if store.data.transactions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(filters, id: \.self) { f in
+                        Chip(title: f, selected: filter == f) { filter = f }
+                    }
+                }
+            }
+            if shown.isEmpty {
                 EmptyState(icon: "list.bullet.rectangle",
-                           title: "ما فيه عمليات بعد",
-                           message: "كل مصروف أو إيداع تسجله بيظهر هنا مع زر تراجع.")
+                           title: "ما فيه عمليات هنا",
+                           message: "كل مصروف أو إيداع أو سداد بيظهر هنا مع زر تراجع.")
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(store.data.transactions.suffix(30).reversed())) { txn in
+                    ForEach(Array(shown.prefix(50))) { txn in
                         HStack(spacing: 12) {
                             Image(systemName: txn.amount >= 0
                                   ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
@@ -409,8 +564,8 @@ struct TransactionsSection: View {
                                     .font(.caption).foregroundStyle(DS.muted)
                             }
                             Spacer()
-                            Text((txn.amount >= 0 ? "+" : "") +
-                                 Money.fmt(txn.amount, hide: store.data.hideAmounts))
+                            Text(verbatim: (txn.amount >= 0 ? "+" : "")
+                                 + Money.fmt(txn.amount, hide: store.data.hideAmounts))
                                 .monospacedDigit()
                                 .foregroundStyle(txn.amount >= 0 ? DS.emerald : DS.beige)
                             Button { undoCandidate = txn } label: {
@@ -435,7 +590,7 @@ struct TransactionsSection: View {
             }
             Button("إلغاء", role: .cancel) { undoCandidate = nil }
         } message: {
-            Text("بيرجع الرصيد والمحجوزات والديون مثل ما كانت قبل هذي العملية بالضبط، وتنحذف هي وأي عملية بعدها.")
+            Text("بيرجع الرصيد والمحجوزات والديون والفواتير مثل ما كانت قبل هذي العملية بالضبط، وتنحذف هي وأي عملية بعدها.")
         }
     }
 }

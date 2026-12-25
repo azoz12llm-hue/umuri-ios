@@ -12,6 +12,8 @@ enum DS {
     static let amber = Color(red: 0.961, green: 0.620, blue: 0.043)
     static let orange = Color(red: 0.976, green: 0.451, blue: 0.086)
     static let red = Color(red: 0.937, green: 0.267, blue: 0.267)
+    static let navy = Color(red: 0.055, green: 0.106, blue: 0.180)        // finance identity
+    static let navySurface = Color(red: 0.078, green: 0.145, blue: 0.243)
     static let muted = Color(red: 0.62, green: 0.68, blue: 0.64)
     static let line = Color.white.opacity(0.07)
 
@@ -177,8 +179,12 @@ struct AmountField: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
                 .onAppear { text = value == 0 ? "" : trim(value) }
-                .onChange(of: focused) { _, isFocused in
-                    if !isFocused { commit() }
+                .onChange(of: text) { _, _ in commit() }
+                .onChange(of: value) { _, newValue in
+                    if !focused {
+                        let shown = newValue == 0 ? "" : trim(newValue)
+                        if shown != text { text = shown }
+                    }
                 }
                 .onSubmit { commit() }
         }

@@ -30,11 +30,15 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSUserNotificationsUsageDescription: "تنبيهات النوم والاستيقاظ والانطلاق للتحضير"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.azoz.umuri
+            CFBundleURLSchemes:
+              - umuri
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.azoz.umuri
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.1"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

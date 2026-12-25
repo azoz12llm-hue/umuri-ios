@@ -8,9 +8,10 @@ struct DailyCapIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let data = DataFile.load()
         let cap = Money.fmt(data.dailyCap)
-        let free = Money.fmt(data.freeBalance)
+        let safe = Money.fmt(data.safeAvailable)
+        let reserved = Money.fmt(data.totalReserved)
         let days = data.daysToSalary()
-        return .result(dialog: "سقفك اليومي \(cap)، ورصيدك الحر \(free)، وباقي على الراتب \(days) يوم.")
+        return .result(dialog: "المتاح للصرف بأمان \(safe)، والمحجوز تلقائياً \(reserved)، وسقفك اليومي \(cap)، وباقي على الراتب \(days) يوم.")
     }
 }
 
@@ -48,16 +49,13 @@ struct AddExpenseIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         var data = DataFile.load()
-        let snap = FinanceSnapshot(balance: data.balance, cashBalance: data.cashBalance,
-                                   buffer: data.buffer, reservations: data.reservations,
-                                   debts: data.debts, goals: data.goals)
-        let snapString = (try? JSONEncoder().encode(snap))?.base64EncodedString() ?? ""
+        let snapString = (try? JSONEncoder().encode(data.makeSnapshot()))?.base64EncodedString() ?? ""
         data.balance -= amount
         data.transactions.append(Txn(amount: -amount, title: note, category: "عام",
                                      source: "حر", balanceAfter: data.balance,
                                      snapshot: snapString))
         DataFile.save(data)
-        return .result(dialog: "سجلت مصروف \(Money.fmt(amount))، سقفك اليومي الحين \(Money.fmt(data.dailyCap)).")
+        return .result(dialog: "سجلت مصروف \(Money.fmt(amount))، المتاح للصرف بأمان الحين \(Money.fmt(data.safeAvailable)).")
     }
 }
 

@@ -15,6 +15,9 @@ struct UmuriApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { store.reload() }
                 }
+                .onOpenURL { url in
+                    store.handleDeepLink(url)
+                }
         }
     }
 }
@@ -42,6 +45,26 @@ struct RootView: View {
                 .tabItem { Label("المزيد", systemImage: "square.grid.2x2.fill") }
                 .tag(4)
         }
+        .overlay(alignment: .top) {
+            if let toast = store.toastMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(DS.emerald)
+                    Text(toast)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.beige)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Capsule().fill(DS.surface2)
+                    .overlay(Capsule().stroke(DS.line, lineWidth: 1)))
+                .padding(.top, 8)
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.35), value: store.toastMessage)
         .sheet(isPresented: $showQuickAdd) {
             QuickAddView()
                 .environmentObject(store)

@@ -114,6 +114,11 @@ struct CalendarView: View {
                             "repeat.circle.fill"))
             }
         }
+        for bill in store.data.bills where bill.active {
+            out.append((bill.effectiveNextDue,
+                        "\(bill.name) · \(Money.fmt(bill.amount))",
+                        "doc.text.fill"))
+        }
         for r in store.data.reservations where !r.spent {
             if let d = r.date { out.append((d, r.title, "lock.fill")) }
         }
@@ -503,7 +508,7 @@ struct SettingsView: View {
                     Stepper("يوم الراتب: \(store.data.salaryDay)",
                             value: Binding(get: { store.data.salaryDay },
                                            set: { store.data.salaryDay = $0 }),
-                            in: 1...28)
+                            in: 1...31)
                         .foregroundStyle(DS.beige)
                     AmountField(label: "الراتب الشهري", value: Binding(
                         get: { store.data.salaryAmount },
@@ -583,10 +588,8 @@ struct SettingsView: View {
             case .success(let url):
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                if let raw = try? Data(contentsOf: url),
-                   let decoded = try? JSONDecoder().decode(AppData.self, from: raw) {
-                    store.data = decoded
-                    importMessage = "تم استرجاع النسخة بنجاح."
+                if let raw = try? Data(contentsOf: url) {
+                    importMessage = store.importJSON(raw)
                 } else {
                     importMessage = "الملف غير صالح."
                 }

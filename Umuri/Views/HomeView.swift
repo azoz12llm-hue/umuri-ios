@@ -70,12 +70,12 @@ struct HomeView: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("سقفك اليومي").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(data.dailyCap, hide: data.hideAmounts))
+                    Text("متاح للصرف بأمان").font(.caption).foregroundStyle(DS.muted)
+                    Text(Money.fmt(data.safeAvailable, hide: data.hideAmounts))
                         .font(.system(.title, design: .rounded).weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(DS.riskColor(data.riskLevel))
-                    Text(data.riskLevel.title)
+                        .foregroundStyle(DS.emerald)
+                    Text("سقفك اليومي \(Money.fmt(data.dailyCap, hide: data.hideAmounts)) · \(data.riskLevel.title)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DS.riskColor(data.riskLevel))
                 }
@@ -83,22 +83,32 @@ struct HomeView: View {
                 .card()
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("الرصيد الحر").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(data.freeBalance, hide: data.hideAmounts))
+                    Text("محجوز تلقائياً").font(.caption).foregroundStyle(DS.muted)
+                    Text(Money.fmt(data.totalReserved, hide: data.hideAmounts))
                         .font(.system(.title, design: .rounded).weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(DS.beige)
-                    Text("باقي على الراتب \(data.daysToSalary()) يوم")
+                        .foregroundStyle(DS.amber)
+                    Text(data.daysToSalary() == 0
+                         ? "اليوم يوم الراتب"
+                         : "باقي على راتب يوم \(data.salaryDay) \(data.daysToSalary()) يوم · تحضيرات \(data.upcomingPrepCount)")
                         .font(.caption)
                         .foregroundStyle(DS.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card()
             }
+            if data.vacationMode {
+                Label("وضع الإجازة مفعّل، حجز بنود الكلية متوقف",
+                      systemImage: "sun.max.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.gold)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card(padding: 14)
+            }
             if !data.setupDone {
                 EmptyState(icon: "wallet.pass",
                            title: "ابدأ من قسم المالية",
-                           message: "حط رصيدك وراتبك ومحجوزاتك، ويحسب لك سقفك اليومي تلقائياً.")
+                           message: "حط أرقامك أو استوردها JSON، وتنحسب مظاريفك تلقائياً.")
             }
         }
     }
@@ -178,6 +188,18 @@ struct HomeView: View {
             items.append(("قسط \(debt.name)",
                           "\(Money.fmt(debt.installment, hide: data.hideAmounts)) · يوم \(debt.dueDay)",
                           "creditcard"))
+        }
+        for bill in data.bills where bill.active && !bill.isSinkingFund {
+            let days = bill.daysUntilDue
+            items.append((bill.name,
+                          Money.fmt(bill.amount, hide: data.hideAmounts)
+                              + (days <= 0 ? " · مستحقة" : " · بعد \(days) يوم"),
+                          "doc.text.fill"))
+        }
+        if let first = data.firstPriorityDebt {
+            items.append(("أول دين: \(first.name)",
+                          "المتبقي \(Money.fmt(first.remaining, hide: data.hideAmounts))",
+                          "flag.fill"))
         }
         for r in data.reservations where !r.spent {
             items.append((r.title, Money.fmt(r.amount, hide: data.hideAmounts), "lock.fill"))

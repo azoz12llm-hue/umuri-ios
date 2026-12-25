@@ -22,6 +22,95 @@ struct AppData: Codable {
     var recurring: [Recurring] = []
     var muster: MusterSettings = MusterSettings()
     var setupDone: Bool = false
+    // Finance engine (v1.1) — all optional in old saved data, decoded with defaults.
+    var vacationMode: Bool = false
+    var weekendAllowanceRemaining: Double = 0
+    var defaultMonthlyWeekendBudget: Double = 0
+    var currentWeekPrepCompleted: Bool = false
+    var prepExcludedSunday: Date? = nil
+    var bills: [RecurringBill] = []
+    var prepTemplates: [PrepTemplate] = []
+    var lastPaydayAt: Date? = nil
+    var lastDeepLink: String? = nil
+    var lastDeepLinkAt: Date? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case balance, cashBalance, buffer, salaryAmount, salaryDay, hideAmounts
+        case botAddress, transactions, reservations, debts, tasks, presets
+        case goals, wishlist, subscriptions, events, recurring, muster, setupDone
+        case vacationMode, weekendAllowanceRemaining, defaultMonthlyWeekendBudget
+        case currentWeekPrepCompleted, prepExcludedSunday, bills, prepTemplates
+        case lastPaydayAt, lastDeepLink, lastDeepLinkAt
+    }
+}
+
+extension AppData {
+    /// Tolerant decoder: data saved by older versions (missing new keys) still opens.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        balance = try c.decodeIfPresent(Double.self, forKey: .balance) ?? 0
+        cashBalance = try c.decodeIfPresent(Double.self, forKey: .cashBalance) ?? 0
+        buffer = try c.decodeIfPresent(Double.self, forKey: .buffer) ?? 0
+        salaryAmount = try c.decodeIfPresent(Double.self, forKey: .salaryAmount) ?? 0
+        salaryDay = try c.decodeIfPresent(Int.self, forKey: .salaryDay) ?? 26
+        hideAmounts = try c.decodeIfPresent(Bool.self, forKey: .hideAmounts) ?? false
+        botAddress = try c.decodeIfPresent(String.self, forKey: .botAddress) ?? ""
+        transactions = try c.decodeIfPresent([Txn].self, forKey: .transactions) ?? []
+        reservations = try c.decodeIfPresent([Reservation].self, forKey: .reservations) ?? []
+        debts = try c.decodeIfPresent([Debt].self, forKey: .debts) ?? []
+        tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
+        presets = try c.decodeIfPresent([Preset].self, forKey: .presets) ?? Preset.defaults
+        goals = try c.decodeIfPresent([SavingsGoal].self, forKey: .goals) ?? []
+        wishlist = try c.decodeIfPresent([WishItem].self, forKey: .wishlist) ?? []
+        subscriptions = try c.decodeIfPresent([Subscription].self, forKey: .subscriptions) ?? []
+        events = try c.decodeIfPresent([CalEvent].self, forKey: .events) ?? []
+        recurring = try c.decodeIfPresent([Recurring].self, forKey: .recurring) ?? []
+        muster = try c.decodeIfPresent(MusterSettings.self, forKey: .muster) ?? MusterSettings()
+        setupDone = try c.decodeIfPresent(Bool.self, forKey: .setupDone) ?? false
+        vacationMode = try c.decodeIfPresent(Bool.self, forKey: .vacationMode) ?? false
+        weekendAllowanceRemaining = try c.decodeIfPresent(Double.self, forKey: .weekendAllowanceRemaining) ?? 0
+        defaultMonthlyWeekendBudget = try c.decodeIfPresent(Double.self, forKey: .defaultMonthlyWeekendBudget) ?? 0
+        currentWeekPrepCompleted = try c.decodeIfPresent(Bool.self, forKey: .currentWeekPrepCompleted) ?? false
+        prepExcludedSunday = try c.decodeIfPresent(Date.self, forKey: .prepExcludedSunday)
+        bills = try c.decodeIfPresent([RecurringBill].self, forKey: .bills) ?? []
+        prepTemplates = try c.decodeIfPresent([PrepTemplate].self, forKey: .prepTemplates) ?? []
+        lastPaydayAt = try c.decodeIfPresent(Date.self, forKey: .lastPaydayAt)
+        lastDeepLink = try c.decodeIfPresent(String.self, forKey: .lastDeepLink)
+        lastDeepLinkAt = try c.decodeIfPresent(Date.self, forKey: .lastDeepLinkAt)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(balance, forKey: .balance)
+        try c.encode(cashBalance, forKey: .cashBalance)
+        try c.encode(buffer, forKey: .buffer)
+        try c.encode(salaryAmount, forKey: .salaryAmount)
+        try c.encode(salaryDay, forKey: .salaryDay)
+        try c.encode(hideAmounts, forKey: .hideAmounts)
+        try c.encode(botAddress, forKey: .botAddress)
+        try c.encode(transactions, forKey: .transactions)
+        try c.encode(reservations, forKey: .reservations)
+        try c.encode(debts, forKey: .debts)
+        try c.encode(tasks, forKey: .tasks)
+        try c.encode(presets, forKey: .presets)
+        try c.encode(goals, forKey: .goals)
+        try c.encode(wishlist, forKey: .wishlist)
+        try c.encode(subscriptions, forKey: .subscriptions)
+        try c.encode(events, forKey: .events)
+        try c.encode(recurring, forKey: .recurring)
+        try c.encode(muster, forKey: .muster)
+        try c.encode(setupDone, forKey: .setupDone)
+        try c.encode(vacationMode, forKey: .vacationMode)
+        try c.encode(weekendAllowanceRemaining, forKey: .weekendAllowanceRemaining)
+        try c.encode(defaultMonthlyWeekendBudget, forKey: .defaultMonthlyWeekendBudget)
+        try c.encode(currentWeekPrepCompleted, forKey: .currentWeekPrepCompleted)
+        try c.encodeIfPresent(prepExcludedSunday, forKey: .prepExcludedSunday)
+        try c.encode(bills, forKey: .bills)
+        try c.encode(prepTemplates, forKey: .prepTemplates)
+        try c.encodeIfPresent(lastPaydayAt, forKey: .lastPaydayAt)
+        try c.encodeIfPresent(lastDeepLink, forKey: .lastDeepLink)
+        try c.encodeIfPresent(lastDeepLinkAt, forKey: .lastDeepLinkAt)
+    }
 }
 
 struct FinanceSnapshot: Codable {
@@ -31,6 +120,26 @@ struct FinanceSnapshot: Codable {
     var reservations: [Reservation]
     var debts: [Debt]
     var goals: [SavingsGoal]
+    // Optional so snapshots written by older versions still decode.
+    var bills: [RecurringBill]? = nil
+    var weekendAllowanceRemaining: Double? = nil
+    var vacationMode: Bool? = nil
+    var currentWeekPrepCompleted: Bool? = nil
+    var prepExcludedSunday: Date? = nil
+    var lastPaydayAt: Date? = nil
+}
+
+extension AppData {
+    func makeSnapshot() -> FinanceSnapshot {
+        FinanceSnapshot(balance: balance, cashBalance: cashBalance, buffer: buffer,
+                        reservations: reservations, debts: debts, goals: goals,
+                        bills: bills,
+                        weekendAllowanceRemaining: weekendAllowanceRemaining,
+                        vacationMode: vacationMode,
+                        currentWeekPrepCompleted: currentWeekPrepCompleted,
+                        prepExcludedSunday: prepExcludedSunday,
+                        lastPaydayAt: lastPaydayAt)
+    }
 }
 
 struct Txn: Codable, Identifiable {
@@ -71,11 +180,22 @@ struct Debt: Codable, Identifiable {
     var createdAt: Date = Date()
     var completedAt: Date? = nil
     var payments: [DebtPayment] = []
+    // Engine fields (optional for old saved data).
+    var priority: Int? = nil
+    var status: String? = nil          // active / deferred / completed
+    var dueDate: Date? = nil
+    var paidDeposit: Double? = nil
+    var basePaid: Double? = nil        // paid before tracking started (seed import)
 
-    var paid: Double { payments.reduce(0) { $0 + $1.amount } }
+    var paymentsTotal: Double { payments.reduce(0) { $0 + $1.amount } }
+    var paid: Double { (basePaid ?? 0) + paymentsTotal }
     var remaining: Double { max(total - paid, 0) }
     var progress: Double { total > 0 ? min(paid / total, 1) : 0 }
-    var isCompleted: Bool { completedAt != nil || remaining <= 0.005 }
+    var isCompleted: Bool {
+        completedAt != nil || status == "completed" || remaining <= 0.005
+    }
+    var isDeferred: Bool { !isCompleted && status == "deferred" }
+    var effectivePriority: Int { priority ?? 99 }
     var monthsLeft: Int {
         if remaining <= 0.005 { return 0 }
         if installment <= 0 { return 0 }
@@ -144,6 +264,122 @@ struct Recurring: Codable, Identifiable {
     var day: Int = 26
 }
 
+// MARK: - Finance engine models (v1.1)
+
+/// Recurring bill / sinking fund. cycleType: every_n_days | weekly | monthly_fixed_day
+/// deductionMode: auto | prompt
+struct RecurringBill: Codable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String
+    var amount: Double
+    var cycleType: String = "monthly_fixed_day"
+    var cycleValue: Int = 1
+    var nextDueDate: Date? = nil
+    var dayOfMonth: Int? = nil
+    var autoPromptBeforeDays: Int = 3
+    var deductionMode: String = "prompt"
+    var pauseInVacation: Bool = false
+    var isSinkingFund: Bool = false
+    var savedSoFar: Double = 0
+    var targetAmount: Double = 0
+    var active: Bool = true
+
+    var effectiveNextDue: Date {
+        if let nextDueDate { return Calendar.current.startOfDay(for: nextDueDate) }
+        let day = min(max(dayOfMonth ?? 1, 1), 31)
+        return DateHelpers.nextDate(dayOfMonth: day)
+    }
+    var daysUntilDue: Int {
+        let cal = Calendar.current
+        return cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
+                                  to: effectiveNextDue).day ?? 0
+    }
+    var cycleTitle: String {
+        switch cycleType {
+        case "every_n_days": return "كل \(max(cycleValue, 1)) يوم"
+        case "weekly": return "أسبوعي"
+        default: return "شهري يوم \(dayOfMonth ?? 1)"
+        }
+    }
+    /// Next due date after paying the current one.
+    func rolledDueDate() -> Date {
+        let cal = Calendar.current
+        let due = effectiveNextDue
+        switch cycleType {
+        case "every_n_days":
+            return cal.date(byAdding: .day, value: max(cycleValue, 1), to: due) ?? due
+        case "weekly":
+            return cal.date(byAdding: .day, value: 7, to: due) ?? due
+        default:
+            let day = min(max(dayOfMonth ?? cal.component(.day, from: due), 1), 31)
+            let nextMonth = cal.date(byAdding: .month, value: 1, to: due) ?? due
+            return DateHelpers.date(dayOfMonth: day, inMonthOf: nextMonth)
+        }
+    }
+}
+
+struct PrepTemplateItem: Codable, Identifiable {
+    var id: String = UUID().uuidString
+    var label: String
+    var amount: Double
+    var checked: Bool = true
+}
+
+struct PrepTemplate: Codable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String
+    var prepDayOfWeek: Int = 0   // 0 = Sunday (seed convention)
+    var pauseInVacation: Bool = true
+    var items: [PrepTemplateItem] = []
+
+    var total: Double { items.reduce(0) { $0 + $1.amount } }
+    var checkedTotal: Double {
+        items.filter { $0.checked }.reduce(0) { $0 + $1.amount }
+    }
+}
+
+enum DateHelpers {
+    static func date(dayOfMonth day: Int, inMonthOf ref: Date) -> Date {
+        let cal = Calendar.current
+        var comps = cal.dateComponents([.year, .month], from: ref)
+        let range = cal.range(of: .day, in: .month, for: ref)
+        comps.day = min(max(day, 1), range?.count ?? 28)
+        return cal.startOfDay(for: cal.date(from: comps) ?? ref)
+    }
+    static func nextDate(dayOfMonth day: Int, from now: Date = Date()) -> Date {
+        let cal = Calendar.current
+        let thisMonth = date(dayOfMonth: day, inMonthOf: now)
+        if thisMonth >= cal.startOfDay(for: now) { return thisMonth }
+        let next = cal.date(byAdding: .month, value: 1, to: now) ?? now
+        return date(dayOfMonth: day, inMonthOf: next)
+    }
+    /// First Sunday on/after the given day (weekday 1 = Sunday).
+    static func nextSunday(from now: Date = Date()) -> Date {
+        let cal = Calendar.current
+        var day = cal.startOfDay(for: now)
+        while cal.component(.weekday, from: day) != 1 {
+            day = cal.date(byAdding: .day, value: 1, to: day) ?? day
+        }
+        return day
+    }
+    static func parseDay(_ s: String?) -> Date? {
+        guard let s, !s.isEmpty else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        if let d = f.date(from: s) { return Calendar.current.startOfDay(for: d) }
+        let iso = ISO8601DateFormatter()
+        return iso.date(from: s)
+    }
+    static func dayString(_ d: Date?) -> String? {
+        guard let d else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: d)
+    }
+}
+
 struct PrepTask: Codable, Identifiable {
     var id: UUID = UUID()
     var title: String
@@ -204,21 +440,149 @@ enum RiskLevel: Int, CaseIterable {
 }
 
 extension AppData {
-    var reservationsTotal: Double {
+    // MARK: Virtual pockets engine
+
+    var prepTemplate: PrepTemplate? { prepTemplates.first }
+    var prepTemplateTotal: Double { prepTemplate?.total ?? 0 }
+
+    /// Sundays from today up to and including the next salary day.
+    func sundaysUntilSalary(from now: Date = Date()) -> Int {
+        let cal = Calendar.current
+        var day = cal.startOfDay(for: now)
+        let end = cal.startOfDay(for: nextSalaryDate(from: now))
+        var count = 0
+        var guardSteps = 0
+        while day <= end && guardSteps < 70 {
+            if cal.component(.weekday, from: day) == 1 { count += 1 }
+            day = cal.date(byAdding: .day, value: 1, to: day) ?? day
+            guardSteps += 1
+        }
+        return count
+    }
+
+    /// Remaining college preps before salary, excluding one already done.
+    var upcomingPrepCount: Int {
+        let cal = Calendar.current
+        var count = sundaysUntilSalary()
+        if let excluded = prepExcludedSunday {
+            let ex = cal.startOfDay(for: excluded)
+            if ex >= cal.startOfDay(for: Date())
+                && ex <= cal.startOfDay(for: nextSalaryDate()) {
+                count -= 1
+            }
+        } else if currentWeekPrepCompleted && count > 0 {
+            count -= 1
+        }
+        return max(count, 0)
+    }
+
+    var prepDoneThisWeek: Bool {
+        if let excluded = prepExcludedSunday {
+            return Calendar.current.startOfDay(for: excluded)
+                >= Calendar.current.startOfDay(for: Date())
+        }
+        return currentWeekPrepCompleted
+    }
+
+    var prepReserved: Double {
+        if vacationMode { return 0 }
+        return Double(upcomingPrepCount) * prepTemplateTotal
+    }
+
+    /// Active non-sinking bills due on/before salary day.
+    var billsDueBeforeSalary: [RecurringBill] {
+        let salary = Calendar.current.startOfDay(for: nextSalaryDate())
+        return bills.filter { bill in
+            bill.active && !bill.isSinkingFund
+                && !(vacationMode && bill.pauseInVacation)
+                && bill.effectiveNextDue <= salary
+        }
+    }
+    var billsReserved: Double {
+        billsDueBeforeSalary.reduce(0) { $0 + $1.amount }
+    }
+    var sinkingReserved: Double {
+        bills.filter {
+            $0.active && $0.isSinkingFund && !(vacationMode && $0.pauseInVacation)
+        }.reduce(0) { $0 + $1.savedSoFar }
+    }
+    var manualReservationsTotal: Double {
         reservations.filter { !$0.spent }.reduce(0) { $0 + $1.amount }
     }
-    var freeBalance: Double { balance - reservationsTotal - buffer }
+    /// Total locked money. Manual reservations stay counted so old data is honoured.
+    var totalReserved: Double {
+        prepReserved + billsReserved + sinkingReserved + manualReservationsTotal
+    }
+    /// Back-compat name used across the app; now the engine total.
+    var reservationsTotal: Double { totalReserved }
+
+    var netAfterReserved: Double { balance - totalReserved }
+    var weekendConfigured: Bool {
+        weekendAllowanceRemaining > 0 || defaultMonthlyWeekendBudget > 0
+    }
+    /// Safe to spend (weekend/daily allowance pocket).
+    var safeAvailable: Double {
+        if weekendConfigured {
+            return min(max(weekendAllowanceRemaining, 0), max(netAfterReserved, 0))
+        }
+        return max(netAfterReserved - buffer, 0)
+    }
+    /// Surplus carried to debts / safety. Pockets sum back to the balance:
+    /// reserved + safeAvailable + surplus == balance (when net is positive).
+    var surplusCarried: Double { netAfterReserved - safeAvailable }
+    var freeBalance: Double { netAfterReserved - buffer }
+
+    // MARK: Debts engine
+
+    var activeDebts: [Debt] {
+        debts.filter { !$0.isCompleted && !$0.isDeferred && !$0.owedToMe }
+            .sorted { $0.effectivePriority < $1.effectivePriority }
+    }
+    var deferredDebts: [Debt] {
+        debts.filter { $0.isDeferred && !$0.owedToMe }
+            .sorted { $0.effectivePriority < $1.effectivePriority }
+    }
+    var completedDebts: [Debt] {
+        debts.filter { $0.isCompleted && !$0.owedToMe }
+            .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+    }
+    var owedToMeDebts: [Debt] { debts.filter { $0.owedToMe && !$0.isCompleted } }
+    var firstPriorityDebt: Debt? { activeDebts.first }
+    var totalActiveDebtRemaining: Double {
+        (activeDebts + deferredDebts).reduce(0) { $0 + $1.remaining }
+    }
+    var totalDebtPaid: Double {
+        debts.filter { !$0.owedToMe }.reduce(0) { $0 + $1.paid }
+    }
+    var debtFreedomProgress: Double {
+        let total = totalDebtPaid + totalActiveDebtRemaining
+        return total > 0 ? min(totalDebtPaid / total, 1) : 0
+    }
+    /// Estimated debt-free date from actual payments in the last 90 days.
+    /// Nil when there is no payment history to base it on.
+    var estimatedDebtFreeDate: Date? {
+        let remaining = totalActiveDebtRemaining
+        if remaining <= 0.005 { return nil }
+        let since = Calendar.current.date(byAdding: .day, value: -90, to: Date()) ?? Date()
+        let recent = debts.filter { !$0.owedToMe }
+            .flatMap { $0.payments }
+            .filter { $0.date >= since }
+            .reduce(0) { $0 + $1.amount }
+        let monthly = recent / 3
+        if monthly <= 0 { return nil }
+        let months = Int(ceil(remaining / monthly))
+        return Calendar.current.date(byAdding: .month, value: months, to: Date())
+    }
 
     func nextSalaryDate(from now: Date = Date()) -> Date {
         let cal = Calendar.current
-        let day = min(max(salaryDay, 1), 28)
-        var comps = cal.dateComponents([.year, .month], from: now)
-        comps.day = day
-        let thisMonth = cal.date(from: comps) ?? now
-        if cal.startOfDay(for: now) < cal.startOfDay(for: thisMonth) {
+        let day = min(max(salaryDay, 1), 31)
+        let thisMonth = DateHelpers.date(dayOfMonth: day, inMonthOf: now)
+        if cal.startOfDay(for: now) <= thisMonth {
             return thisMonth
         }
-        return cal.date(byAdding: .month, value: 1, to: thisMonth) ?? thisMonth
+        let next = cal.date(byAdding: .month, value: 1, to: now) ?? now
+        return DateHelpers.date(dayOfMonth: day, inMonthOf: next)
     }
 
     func daysToSalary(from now: Date = Date()) -> Int {
@@ -226,10 +590,11 @@ extension AppData {
         let days = cal.dateComponents([.day],
                                       from: cal.startOfDay(for: now),
                                       to: cal.startOfDay(for: nextSalaryDate(from: now))).day ?? 1
-        return max(days, 1)
+        return max(days, 0)
     }
 
-    var dailyCap: Double { freeBalance / Double(daysToSalary()) }
+    var isSalaryDay: Bool { daysToSalary() == 0 }
+    var dailyCap: Double { freeBalance / Double(max(daysToSalary(), 1)) }
 
     func risk(free: Double, cap: Double, bal: Double) -> RiskLevel {
         if bal <= reservationsTotal { return .emergency }
@@ -316,5 +681,234 @@ enum Money {
         f.minimumFractionDigits = 0
         let s = f.string(from: NSNumber(value: v)) ?? "\(v)"
         return "\(s) ر.س"
+    }
+}
+
+// MARK: - Seed / backup JSON (user-supplied structure; no values baked in)
+
+struct SeedFile: Codable {
+    var schemaVersion: Int? = nil
+    var appSettings: SeedSettings? = nil
+    var incomeRules: [SeedIncome]? = nil
+    var recurringBills: [SeedBill]? = nil
+    var templates: [SeedTemplate]? = nil
+    var debts: [SeedDebt]? = nil
+    var transactions: [SeedTxn]? = nil
+}
+
+struct SeedSettings: Codable {
+    var currency: String? = nil
+    var currentBalance: Double? = nil
+    var lastUpdated: String? = nil
+    var vacationMode: Bool? = nil
+    var safeBufferTarget: Double? = nil
+    var weekendAllowanceRemaining: Double? = nil
+    var defaultMonthlyWeekendBudget: Double? = nil
+    var currentWeekPrepCompleted: Bool? = nil
+}
+
+struct SeedIncome: Codable {
+    var id: String? = nil
+    var name: String? = nil
+    var amount: Double? = nil
+    var cycleType: String? = nil
+    var dayOfMonth: Int? = nil
+    var triggerPaydayWizard: Bool? = nil
+}
+
+struct SeedBill: Codable {
+    var id: String? = nil
+    var name: String? = nil
+    var amount: Double? = nil
+    var cycleType: String? = nil
+    var cycleValue: Int? = nil
+    var nextDueDate: String? = nil
+    var dayOfMonth: Int? = nil
+    var autoPromptBeforeDays: Int? = nil
+    var deductionMode: String? = nil
+    var pauseInVacation: Bool? = nil
+    var isSinkingFund: Bool? = nil
+    var savedSoFar: Double? = nil
+    var targetAmount: Double? = nil
+    var active: Bool? = nil
+}
+
+struct SeedTemplate: Codable {
+    var id: String? = nil
+    var name: String? = nil
+    var prepDayOfWeek: Int? = nil
+    var pauseInVacation: Bool? = nil
+    var items: [SeedTemplateItem]? = nil
+}
+
+struct SeedTemplateItem: Codable {
+    var id: String? = nil
+    var label: String? = nil
+    var amount: Double? = nil
+    var checked: Bool? = nil
+}
+
+struct SeedDebt: Codable {
+    var id: String? = nil
+    var name: String? = nil
+    var totalAmount: Double? = nil
+    var remainingAmount: Double? = nil
+    var priority: Int? = nil
+    var status: String? = nil
+    var dueDate: String? = nil
+    var note: String? = nil
+    var paidDeposit: Double? = nil
+}
+
+struct SeedTxn: Codable {
+    var id: String? = nil
+    var date: String? = nil
+    var amount: Double? = nil
+    var title: String? = nil
+    var note: String? = nil
+    var category: String? = nil
+}
+
+extension AppData {
+    /// Apply a user-imported seed once; afterwards everything is dynamic data.
+    mutating func applySeed(_ seed: SeedFile) {
+        if let s = seed.appSettings {
+            if let v = s.currentBalance { balance = v }
+            if let v = s.vacationMode { vacationMode = v }
+            if let v = s.safeBufferTarget { buffer = v }
+            if let v = s.weekendAllowanceRemaining { weekendAllowanceRemaining = v }
+            if let v = s.defaultMonthlyWeekendBudget { defaultMonthlyWeekendBudget = v }
+            if let v = s.currentWeekPrepCompleted {
+                currentWeekPrepCompleted = v
+                prepExcludedSunday = v ? DateHelpers.nextSunday() : nil
+            }
+        }
+        if let income = seed.incomeRules?.first {
+            if let v = income.amount { salaryAmount = v }
+            if let v = income.dayOfMonth { salaryDay = min(max(v, 1), 31) }
+        }
+        if let seedBills = seed.recurringBills {
+            bills = seedBills.map { b in
+                RecurringBill(
+                    id: b.id ?? UUID().uuidString,
+                    name: b.name ?? "فاتورة",
+                    amount: b.amount ?? 0,
+                    cycleType: b.cycleType ?? "monthly_fixed_day",
+                    cycleValue: b.cycleValue ?? 1,
+                    nextDueDate: DateHelpers.parseDay(b.nextDueDate),
+                    dayOfMonth: b.dayOfMonth,
+                    autoPromptBeforeDays: b.autoPromptBeforeDays ?? 3,
+                    deductionMode: b.deductionMode ?? "prompt",
+                    pauseInVacation: b.pauseInVacation ?? false,
+                    isSinkingFund: b.isSinkingFund ?? false,
+                    savedSoFar: b.savedSoFar ?? 0,
+                    targetAmount: b.targetAmount ?? 0,
+                    active: b.active ?? true)
+            }
+        }
+        if let seedTemplates = seed.templates {
+            prepTemplates = seedTemplates.map { t in
+                PrepTemplate(
+                    id: t.id ?? UUID().uuidString,
+                    name: t.name ?? "تحضير الأسبوع",
+                    prepDayOfWeek: t.prepDayOfWeek ?? 0,
+                    pauseInVacation: t.pauseInVacation ?? true,
+                    items: (t.items ?? []).map { item in
+                        PrepTemplateItem(id: item.id ?? UUID().uuidString,
+                                         label: item.label ?? "بند",
+                                         amount: item.amount ?? 0,
+                                         checked: item.checked ?? true)
+                    })
+            }
+        }
+        if let seedDebts = seed.debts {
+            debts = seedDebts.map { d in
+                let total = d.totalAmount ?? 0
+                let remaining = d.remainingAmount ?? total
+                var debt = Debt(name: d.name ?? "دين", total: total,
+                                note: d.note ?? "")
+                debt.priority = d.priority
+                debt.status = d.status ?? "active"
+                debt.dueDate = DateHelpers.parseDay(d.dueDate)
+                debt.paidDeposit = d.paidDeposit
+                debt.basePaid = max(total - remaining, 0)
+                if remaining <= 0.005 {
+                    debt.status = "completed"
+                    debt.completedAt = Date()
+                }
+                return debt
+            }
+        }
+        if let seedTxns = seed.transactions, !seedTxns.isEmpty {
+            transactions = seedTxns.compactMap { t in
+                guard let amount = t.amount else { return nil }
+                return Txn(date: DateHelpers.parseDay(t.date) ?? Date(),
+                           amount: amount,
+                           title: t.title ?? t.note ?? "عملية",
+                           category: t.category ?? "عام",
+                           balanceAfter: balance)
+            }
+        }
+        setupDone = true
+    }
+
+    /// Export current finance state in the same seed structure.
+    func seedExport() -> SeedFile {
+        SeedFile(
+            schemaVersion: 1,
+            appSettings: SeedSettings(
+                currency: "SAR",
+                currentBalance: balance,
+                lastUpdated: DateHelpers.dayString(Date()),
+                vacationMode: vacationMode,
+                safeBufferTarget: buffer,
+                weekendAllowanceRemaining: weekendAllowanceRemaining,
+                defaultMonthlyWeekendBudget: defaultMonthlyWeekendBudget,
+                currentWeekPrepCompleted: prepDoneThisWeek),
+            incomeRules: [SeedIncome(id: "salary", name: "الراتب الشهري",
+                                     amount: salaryAmount,
+                                     cycleType: "monthly_fixed_day",
+                                     dayOfMonth: salaryDay,
+                                     triggerPaydayWizard: true)],
+            recurringBills: bills.map { b in
+                SeedBill(id: b.id, name: b.name, amount: b.amount,
+                         cycleType: b.cycleType, cycleValue: b.cycleValue,
+                         nextDueDate: DateHelpers.dayString(b.effectiveNextDue),
+                         dayOfMonth: b.dayOfMonth,
+                         autoPromptBeforeDays: b.autoPromptBeforeDays,
+                         deductionMode: b.deductionMode,
+                         pauseInVacation: b.pauseInVacation,
+                         isSinkingFund: b.isSinkingFund,
+                         savedSoFar: b.savedSoFar,
+                         targetAmount: b.targetAmount,
+                         active: b.active)
+            },
+            templates: prepTemplates.map { t in
+                SeedTemplate(id: t.id, name: t.name,
+                             prepDayOfWeek: t.prepDayOfWeek,
+                             pauseInVacation: t.pauseInVacation,
+                             items: t.items.map { item in
+                                 SeedTemplateItem(id: item.id, label: item.label,
+                                                  amount: item.amount,
+                                                  checked: item.checked)
+                             })
+            },
+            debts: debts.filter { !$0.owedToMe }.map { d in
+                SeedDebt(id: d.id.uuidString, name: d.name,
+                         totalAmount: d.total,
+                         remainingAmount: d.remaining,
+                         priority: d.priority,
+                         status: d.isCompleted ? "completed"
+                             : (d.isDeferred ? "deferred" : "active"),
+                         dueDate: DateHelpers.dayString(d.dueDate),
+                         note: d.note,
+                         paidDeposit: d.paidDeposit)
+            },
+            transactions: transactions.map { t in
+                SeedTxn(id: t.id.uuidString,
+                        date: DateHelpers.dayString(t.date),
+                        amount: t.amount, title: t.title,
+                        note: nil, category: t.category)
+            })
     }
 }

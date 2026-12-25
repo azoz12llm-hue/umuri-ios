@@ -13,6 +13,15 @@ targets:
       path: Umuri/Info.plist
       properties:
         CFBundleDisplayName: "أموري"
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        CFBundlePackageType: "APPL"
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDevelopmentRegion: "ar"
+        LSRequiresIPhoneOS: true
         UILaunchStoryboardName: ""
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

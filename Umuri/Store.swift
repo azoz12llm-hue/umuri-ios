@@ -1,7 +1,30 @@
 import Foundation
 import SwiftUI
 
+/// One automatic/manual backup file on disk.
+struct BackupFile: Identifiable {
+    var id: String { name }
+    var name: String
+    var url: URL
+    var date: Date
+    var isDaily: Bool
+    var title: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ar")
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        let kind = isDaily ? "يومية" : "قبل استبدال"
+        return "نسخة \(kind) · \(f.string(from: date))"
+    }
+}
+
 /// Standalone file access shared by the app and App Intents.
+///
+/// Data-protection rules (phase 1):
+/// - A file that exists but cannot be decoded is NEVER overwritten with an
+///   empty AppData. It is copied aside, saving is blocked, and the user is
+///   warned and offered restore / explicit fresh start.
+/// - Every save also keeps one automatic backup per day (last 7 days).
 enum DataFile {
     static var url: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -9,32 +32,208 @@ enum DataFile {
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base.appendingPathComponent("umuri-data.json")
     }
-    static func load() -> AppData {
-        guard let raw = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(AppData.self, from: raw) else {
-            return AppData()
-        }
-        return decoded
+
+    static var backupsDirectory: URL {
+        let dir = url.deletingLastPathComponent()
+            .appendingPathComponent("backups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir,
+                                                 withIntermediateDirectories: true)
+        return dir
     }
-    private static let saveQueue = DispatchQueue(label: "umuri.data.save",
-                                                 qos: .utility)
-    static func save(_ data: AppData) {
-        // Encode + write off the main thread; serial queue keeps order.
-        saveQueue.async {
-            if let raw = try? JSONEncoder().encode(data) {
-                try? raw.write(to: url, options: [.atomic])
+
+    /// True after a corrupted main file was detected; all saves are refused
+    /// until the user restores a backup, imports valid data, or explicitly
+    /// chooses a fresh start.
+    private(set) static var savingBlocked = false
+    private(set) static var corruptedCopyName: String? = nil
+
+    enum LoadOutcome {
+        case fresh(AppData)              // no file yet (first run)
+        case loaded(AppData)             // decoded fine
+        case corrupted(placeholder: AppData) // file exists, unreadable
+    }
+
+    static func loadOutcome() -> LoadOutcome {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else {
+            return .fresh(AppData())
+        }
+        if let raw = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode(AppData.self, from: raw),
+           isPlausibleAppData(raw) {
+            return .loaded(decoded)
+        }
+        // Corrupted or foreign content: preserve a copy, block saving.
+        preserveCorruptedCopy()
+        savingBlocked = true
+        return .corrupted(placeholder: AppData())
+    }
+
+    /// A decodable file is not necessarily ours: tolerant decoding accepts
+    /// `{}`. Require several known top-level keys before trusting it.
+    static func isPlausibleAppData(_ raw: Data) -> Bool {
+        guard let obj = try? JSONSerialization.jsonObject(with: raw),
+              let dict = obj as? [String: Any] else { return false }
+        let known: Set<String> = ["balance", "cashBalance", "buffer",
+            "salaryAmount", "salaryDay", "transactions", "reservations",
+            "debts", "tasks", "presets", "goals", "wishlist", "muster",
+            "setupDone", "bills", "prepTemplates", "vacationMode"]
+        return dict.keys.filter { known.contains($0) }.count >= 6
+    }
+
+    private static func preserveCorruptedCopy() {
+        let fm = FileManager.default
+        guard let raw = try? Data(contentsOf: url) else { return }
+        // Skip if an identical preserved copy already exists.
+        let existing = (try? fm.contentsOfDirectory(
+            at: backupsDirectory, includingPropertiesForKeys: nil)) ?? []
+        for file in existing where file.lastPathComponent.hasPrefix("umuri-corrupted-") {
+            if let other = try? Data(contentsOf: file), other == raw {
+                corruptedCopyName = file.lastPathComponent
+                return
             }
         }
+        let name = "umuri-corrupted-\(timestamp()).json"
+        try? raw.write(to: backupsDirectory.appendingPathComponent(name),
+                       options: [.atomic])
+        corruptedCopyName = name
     }
+
+    static func load() -> AppData {
+        switch loadOutcome() {
+        case .fresh(let d), .loaded(let d): return d
+        case .corrupted(let placeholder): return placeholder
+        }
+    }
+
+    /// Explicit user decision after corruption / reset: allow saving again.
+    static func unblockSaving() {
+        savingBlocked = false
+    }
+
+    private static let saveQueue = DispatchQueue(label: "umuri.data.save",
+                                                 qos: .utility)
+
+    static func save(_ data: AppData) {
+        guard !savingBlocked else { return }
+        // Encode + write off the main thread; serial queue keeps order.
+        saveQueue.async {
+            writeNow(data)
+        }
+    }
+
     /// Synchronous variant for App Intents, whose process may exit as soon
     /// as perform() returns — the write must land before that.
     static func saveAndWait(_ data: AppData) {
+        guard !savingBlocked else { return }
         saveQueue.sync {
-            if let raw = try? JSONEncoder().encode(data) {
-                try? raw.write(to: url, options: [.atomic])
-            }
+            writeNow(data)
         }
     }
+
+    /// Block until every queued save has landed (used by reload() so a
+    /// Siri expense written to disk is never overwritten by a stale save).
+    static func waitForPendingSaves() {
+        saveQueue.sync {}
+    }
+
+    private static func writeNow(_ data: AppData) {
+        guard let raw = try? JSONEncoder().encode(data) else { return }
+        try? raw.write(to: url, options: [.atomic])
+        writeDailyBackupIfNeeded(raw)
+    }
+
+    // MARK: - Automatic daily backups (last 7 days) + manual pre-replace
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static func timestamp() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd-HHmmss"
+        return f.string(from: Date())
+    }
+
+    private static func writeDailyBackupIfNeeded(_ raw: Data) {
+        let name = "umuri-backup-\(dayFormatter.string(from: Date())).json"
+        let dest = backupsDirectory.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: dest.path) {
+            try? raw.write(to: dest, options: [.atomic])
+        }
+        pruneBackups()
+    }
+
+    /// Snapshot the current on-disk data before an import/restore/reset
+    /// replaces it. Returns the backup file name, if one was made.
+    @discardableResult
+    static func makePreReplaceBackup() -> String? {
+        guard let raw = try? Data(contentsOf: url),
+              isPlausibleAppData(raw) else { return nil }
+        let name = "umuri-before-replace-\(timestamp()).json"
+        do {
+            try raw.write(to: backupsDirectory.appendingPathComponent(name),
+                          options: [.atomic])
+            pruneBackups()
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    private static func pruneBackups() {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(
+            at: backupsDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func prune(prefix: String, keep: Int) {
+            let matching = files
+                .filter { $0.lastPathComponent.hasPrefix(prefix) }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            for extra in matching.dropFirst(keep) {
+                try? fm.removeItem(at: extra)
+            }
+        }
+        prune(prefix: "umuri-backup-", keep: 7)        // daily, last 7 days
+        prune(prefix: "umuri-before-replace-", keep: 7)
+        // Corrupted copies are never auto-deleted.
+    }
+
+    static func listBackups() -> [BackupFile] {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(
+            at: backupsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files
+            .filter {
+                $0.lastPathComponent.hasPrefix("umuri-backup-")
+                    || $0.lastPathComponent.hasPrefix("umuri-before-replace-")
+            }
+            .map { file in
+                let values = try? file.resourceValues(
+                    forKeys: [.contentModificationDateKey])
+                return BackupFile(
+                    name: file.lastPathComponent,
+                    url: file,
+                    date: values?.contentModificationDate ?? Date.distantPast,
+                    isDaily: file.lastPathComponent.hasPrefix("umuri-backup-"))
+            }
+            .sorted { $0.date > $1.date }
+    }
+}
+
+/// What a validated import would do, shown to the user before applying.
+enum ImportValidation {
+    case success(ImportPreview)
+    case failure(String)
+}
+
+struct ImportPreview {
+    var isSeed: Bool
+    var summary: String
 }
 
 @MainActor
@@ -43,24 +242,102 @@ final class Store: ObservableObject {
         didSet { DataFile.save(data) }
     }
     @Published var toastMessage: String? = nil
+    @Published var toastUndoTxnId: UUID? = nil
+    /// Non-nil when the saved file was corrupted and saving is blocked.
+    @Published var dataWarning: String? = nil
     private var processingBills = false
 
     init() {
-        data = DataFile.load()
-        migrateLegacyRecurring()
-        processAutoBills()
+        switch DataFile.loadOutcome() {
+        case .fresh(let d), .loaded(let d):
+            data = d
+        case .corrupted(let placeholder):
+            data = placeholder
+            dataWarning = Self.corruptionWarning()
+        }
+        if dataWarning == nil {
+            migrateLegacyRecurring()
+            processAutoBills()
+        }
+    }
+
+    private static func corruptionWarning() -> String {
+        var text = "ملف بياناتك ما قدرنا نقراه، فوقفنا الحفظ عشان ما ينكتب فوقه شي وتضيع بياناتك."
+        if let name = DataFile.corruptedCopyName {
+            text += " حفظنا نسخة من الملف التالف باسم \(name)."
+        }
+        text += " استرجع آخر نسخة احتياطية، أو استورد نسخة صالحة، أو ابدأ من جديد باختيارك."
+        return text
     }
 
     func reload() {
-        data = DataFile.load()
-        migrateLegacyRecurring()
-        processAutoBills()
+        // Let queued saves land first, then read what is actually on disk
+        // (e.g. an expense Siri recorded while the app was in background).
+        DataFile.waitForPendingSaves()
+        switch DataFile.loadOutcome() {
+        case .fresh:
+            return
+        case .loaded(let loaded):
+            dataWarning = nil
+            // Adopt only if the file really differs from memory; assigning
+            // identical data would re-save and could clobber a just-written
+            // intent expense.
+            if !Self.sameData(loaded, data) {
+                data = loaded
+            }
+            migrateLegacyRecurring()
+            processAutoBills()
+        case .corrupted:
+            dataWarning = Self.corruptionWarning()
+        }
+    }
+
+    private static func sameData(_ a: AppData, _ b: AppData) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let ra = try? encoder.encode(a),
+              let rb = try? encoder.encode(b) else { return false }
+        return ra == rb
+    }
+
+    // MARK: - Backup restore / recovery
+
+    func restoreBackup(_ backup: BackupFile) -> String {
+        guard let raw = try? Data(contentsOf: backup.url),
+              DataFile.isPlausibleAppData(raw),
+              let decoded = try? JSONDecoder().decode(AppData.self, from: raw)
+        else {
+            return "النسخة الاحتياطية هذي غير صالحة، ما غيّرنا شي."
+        }
+        DataFile.makePreReplaceBackup()
+        DataFile.unblockSaving()
+        dataWarning = nil
+        data = decoded
+        DataFile.saveAndWait(decoded)
+        return "استرجعنا النسخة الاحتياطية. راجع أرقامك وتأكد إنها مثل ما تبي."
+    }
+
+    /// Explicit fresh start after corruption (user-confirmed in the UI).
+    func startFreshAfterCorruption() {
+        DataFile.unblockSaving()
+        dataWarning = nil
+        data = AppData()
+        DataFile.saveAndWait(data)
+    }
+
+    /// Reset from settings: back up first, then clear.
+    func resetAllData() {
+        DataFile.makePreReplaceBackup()
+        DataFile.unblockSaving()
+        dataWarning = nil
+        data = AppData()
+        DataFile.saveAndWait(data)
     }
 
     /// One-time migration: old recurring commitments / subscriptions become
     /// engine bills so nothing is reserved twice or lost.
     private func migrateLegacyRecurring() {
-        guard data.bills.isEmpty,
+        guard dataWarning == nil, data.bills.isEmpty,
               !data.recurring.isEmpty || !data.subscriptions.isEmpty else { return }
         var d = data
         for item in d.recurring {
@@ -82,43 +359,58 @@ final class Store: ObservableObject {
         data = d
     }
 
-    func showToast(_ message: String) {
+    func showToast(_ message: String, undoTxnId: UUID? = nil) {
         toastMessage = message
+        toastUndoTxnId = undoTxnId
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            if toastMessage == message { toastMessage = nil }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if toastMessage == message {
+                toastMessage = nil
+                toastUndoTxnId = nil
+            }
         }
     }
 
     // MARK: snapshots / transactions
 
-    private func snapshotString() -> String {
-        guard let raw = try? JSONEncoder().encode(data.makeSnapshot()) else { return "" }
+    private func snapshotString(_ value: AppData) -> String {
+        guard let raw = try? JSONEncoder().encode(value.makeSnapshot())
+        else { return "" }
         return raw.base64EncodedString()
     }
 
     /// Record a transaction; the mutation runs before the txn is appended.
+    /// Stores before/after snapshots so undo can reverse this txn alone.
+    @discardableResult
     func record(amount: Double, title: String, category: String = "عام",
                 source: String = "حر", fingerprint: String = "",
-                mutate: (inout AppData) -> Void) {
-        let snap = snapshotString()
+                mutate: (inout AppData) -> Void) -> UUID? {
+        if dataWarning != nil {
+            showToast("الحفظ موقوف: ملف البيانات تالف. استرجع نسخة احتياطية أولاً.")
+            return nil
+        }
+        let before = snapshotString(data)
         var d = data
         mutate(&d)
         let txn = Txn(amount: amount, title: title, category: category, source: source,
-                      balanceAfter: d.balance, fingerprint: fingerprint, snapshot: snap)
+                      balanceAfter: d.balance, fingerprint: fingerprint,
+                      snapshot: before, afterSnapshot: snapshotString(d))
         d.transactions.append(txn)
         // Keep undo snapshots for the last 25 transactions only, so the
         // JSON file does not bloat over time.
         if d.transactions.count > 25 {
             for i in 0..<(d.transactions.count - 25) {
                 d.transactions[i].snapshot = ""
+                d.transactions[i].afterSnapshot = ""
             }
         }
         data = d
+        return txn.id
     }
 
+    @discardableResult
     func addExpense(amount: Double, title: String, category: String,
-                    fromCash: Bool = false, fingerprint: String = "") {
+                    fromCash: Bool = false, fingerprint: String = "") -> UUID? {
         record(amount: -amount, title: title, category: category,
                source: fromCash ? "كاش" : "حر", fingerprint: fingerprint) { d in
             if fromCash {
@@ -139,29 +431,255 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Exact revert: restore the snapshot taken before this transaction and
-    /// drop it plus anything recorded after it.
+    /// Reverse this transaction's own effect only. Later transactions and
+    /// later additions (debts, bills, goals, reservations) are preserved:
+    /// scalar effects are applied as deltas, array items are diffed by id,
+    /// and an item changed again after this txn is only partially reverted
+    /// (fields still equal to their post-txn value). Transactions recorded
+    /// before v1.2 have no after-snapshot: if one is the latest, an exact
+    /// restore is safe; otherwise only its balance/cash effect is reversed.
     func undo(txnId: UUID) {
-        guard let idx = data.transactions.firstIndex(where: { $0.id == txnId }) else { return }
+        guard let idx = data.transactions.firstIndex(where: { $0.id == txnId })
+        else { return }
         let txn = data.transactions[idx]
         var d = data
-        if let raw = Data(base64Encoded: txn.snapshot),
-           let snap = try? JSONDecoder().decode(FinanceSnapshot.self, from: raw) {
-            d.balance = snap.balance
-            d.cashBalance = snap.cashBalance
-            d.buffer = snap.buffer
-            d.reservations = snap.reservations
-            d.debts = snap.debts
-            d.goals = snap.goals
-            if let bills = snap.bills { d.bills = bills }
-            if let v = snap.weekendAllowanceRemaining { d.weekendAllowanceRemaining = v }
-            if let v = snap.vacationMode { d.vacationMode = v }
-            if let v = snap.currentWeekPrepCompleted { d.currentWeekPrepCompleted = v }
-            d.prepExcludedSunday = snap.prepExcludedSunday
-            d.lastPaydayAt = snap.lastPaydayAt
+        var partial = false
+
+        let before = Self.decodeSnapshot(txn.snapshot)
+        let after = Self.decodeSnapshot(txn.afterSnapshot)
+
+        if let before, let after {
+            // Scalar deltas (preserve anything recorded afterwards).
+            d.balance += before.balance - after.balance
+            d.cashBalance += before.cashBalance - after.cashBalance
+            d.buffer += before.buffer - after.buffer
+            if let b = before.weekendAllowanceRemaining,
+               let a = after.weekendAllowanceRemaining {
+                d.weekendAllowanceRemaining =
+                    max(d.weekendAllowanceRemaining + (b - a), 0)
+            }
+            // Flags: revert only if untouched since this txn.
+            if let b = before.vacationMode, let a = after.vacationMode,
+               d.vacationMode == a { d.vacationMode = b }
+            if let b = before.currentWeekPrepCompleted,
+               let a = after.currentWeekPrepCompleted,
+               d.currentWeekPrepCompleted == a {
+                d.currentWeekPrepCompleted = b
+                d.prepExcludedSunday = before.prepExcludedSunday
+            }
+            if d.lastPaydayAt == after.lastPaydayAt {
+                d.lastPaydayAt = before.lastPaydayAt
+            }
+            // Array diffs by id.
+            partial = Self.revertReservations(&d.reservations,
+                                             before: before.reservations,
+                                             after: after.reservations) || partial
+            partial = Self.revertDebts(&d.debts, before: before.debts,
+                                       after: after.debts) || partial
+            partial = Self.revertGoals(&d.goals, before: before.goals,
+                                       after: after.goals) || partial
+            if let beforeBills = before.bills, let afterBills = after.bills {
+                partial = Self.revertBills(&d.bills, before: beforeBills,
+                                           after: afterBills) || partial
+            }
+        } else if let before, idx == d.transactions.count - 1 {
+            // Legacy txn and it is the latest: exact restore deletes nothing
+            // recorded after it, because there is nothing after it.
+            d.balance = before.balance
+            d.cashBalance = before.cashBalance
+            d.buffer = before.buffer
+            d.reservations = before.reservations
+            d.debts = before.debts
+            d.goals = before.goals
+            if let bills = before.bills { d.bills = bills }
+            if let v = before.weekendAllowanceRemaining {
+                d.weekendAllowanceRemaining = v
+            }
+            if let v = before.vacationMode { d.vacationMode = v }
+            if let v = before.currentWeekPrepCompleted {
+                d.currentWeekPrepCompleted = v
+            }
+            d.prepExcludedSunday = before.prepExcludedSunday
+            d.lastPaydayAt = before.lastPaydayAt
+        } else {
+            // Legacy txn with later activity: reverse money only.
+            partial = true
+            if txn.source == "كاش" {
+                d.cashBalance -= txn.amount
+            } else if txn.amount != 0 {
+                d.balance -= txn.amount
+                if txn.amount < 0, d.weekendConfigured,
+                   txn.source == "حر" || txn.source == "رابط" {
+                    d.weekendAllowanceRemaining += -txn.amount
+                }
+            }
         }
-        d.transactions.removeSubrange(idx...)
+
+        d.transactions.remove(at: idx)
         data = d
+        if toastUndoTxnId == txnId { toastUndoTxnId = nil }
+        showToast(partial
+            ? "تراجعنا عن العملية، وبعض آثارها الجانبية تغيّرت بعدها فما انعكست كلها."
+            : "تراجعنا عن العملية وحدها، وباقي عملياتك وإضافاتك مثل ما هي.")
+    }
+
+    private static func decodeSnapshot(_ text: String) -> FinanceSnapshot? {
+        guard !text.isEmpty, let raw = Data(base64Encoded: text) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(FinanceSnapshot.self, from: raw)
+    }
+
+    /// Returns true if some item could not be fully reverted.
+    private static func revertReservations(
+        _ current: inout [Reservation],
+        before: [Reservation], after: [Reservation]
+    ) -> Bool {
+        var partial = false
+        for item in after where !before.contains(where: { $0.id == item.id }) {
+            // Added by this txn: remove only if unchanged since.
+            if let i = current.firstIndex(where: { $0.id == item.id }) {
+                if current[i] == item { current.remove(at: i) }
+                else { partial = true }
+            }
+        }
+        for old in before {
+            if let new = after.first(where: { $0.id == old.id }) {
+                guard new != old,
+                      let i = current.firstIndex(where: { $0.id == old.id })
+                else { continue }
+                if current[i] == new {
+                    current[i] = old
+                } else {
+                    // Field-level: revert fields untouched since this txn.
+                    if current[i].spent == new.spent {
+                        current[i].spent = old.spent
+                    } else { partial = true }
+                    if current[i].amount == new.amount {
+                        current[i].amount = old.amount
+                    }
+                    if current[i].title == new.title {
+                        current[i].title = old.title
+                    }
+                }
+            } else if !current.contains(where: { $0.id == old.id }) {
+                current.append(old) // deleted by this txn: bring it back
+            }
+        }
+        return partial
+    }
+
+    private static func revertDebts(
+        _ current: inout [Debt], before: [Debt], after: [Debt]
+    ) -> Bool {
+        var partial = false
+        for item in after where !before.contains(where: { $0.id == item.id }) {
+            if let i = current.firstIndex(where: { $0.id == item.id }) {
+                if current[i] == item { current.remove(at: i) }
+                else { partial = true }
+            }
+        }
+        for old in before {
+            guard let new = after.first(where: { $0.id == old.id }) else {
+                if !current.contains(where: { $0.id == old.id }) {
+                    current.append(old)
+                }
+                continue
+            }
+            guard new != old,
+                  let i = current.firstIndex(where: { $0.id == old.id })
+            else { continue }
+            if current[i] == new {
+                current[i] = old
+                continue
+            }
+            // Remove only the payments this txn added; keep later payments.
+            let addedIds = Set(new.payments.map { $0.id })
+                .subtracting(old.payments.map { $0.id })
+            current[i].payments.removeAll { addedIds.contains($0.id) }
+            if current[i].completedAt == new.completedAt,
+               old.completedAt == nil, current[i].remaining > 0.005 {
+                current[i].completedAt = nil
+                if current[i].status == new.status {
+                    current[i].status = old.status
+                }
+            }
+            if current[i].total == new.total { current[i].total = old.total }
+            if current[i].name == new.name { current[i].name = old.name }
+            if current[i].basePaid == new.basePaid {
+                current[i].basePaid = old.basePaid
+            }
+            partial = true
+        }
+        return partial
+    }
+
+    private static func revertGoals(
+        _ current: inout [SavingsGoal],
+        before: [SavingsGoal], after: [SavingsGoal]
+    ) -> Bool {
+        var partial = false
+        for item in after where !before.contains(where: { $0.id == item.id }) {
+            if let i = current.firstIndex(where: { $0.id == item.id }) {
+                if current[i] == item { current.remove(at: i) }
+                else { partial = true }
+            }
+        }
+        for old in before {
+            guard let new = after.first(where: { $0.id == old.id }) else {
+                if !current.contains(where: { $0.id == old.id }) {
+                    current.append(old)
+                }
+                continue
+            }
+            guard new != old,
+                  let i = current.firstIndex(where: { $0.id == old.id })
+            else { continue }
+            // Saved amount as a delta, so later additions survive.
+            current[i].saved = max(current[i].saved + (old.saved - new.saved), 0)
+            if current[i].name == new.name { current[i].name = old.name }
+            if current[i].target == new.target { current[i].target = old.target }
+        }
+        return partial
+    }
+
+    private static func revertBills(
+        _ current: inout [RecurringBill],
+        before: [RecurringBill], after: [RecurringBill]
+    ) -> Bool {
+        var partial = false
+        for item in after where !before.contains(where: { $0.id == item.id }) {
+            if let i = current.firstIndex(where: { $0.id == item.id }) {
+                if current[i] == item { current.remove(at: i) }
+                else { partial = true }
+            }
+        }
+        for old in before {
+            guard let new = after.first(where: { $0.id == old.id }) else {
+                if !current.contains(where: { $0.id == old.id }) {
+                    current.append(old)
+                }
+                continue
+            }
+            guard new != old,
+                  let i = current.firstIndex(where: { $0.id == old.id })
+            else { continue }
+            if current[i] == new {
+                current[i] = old
+            } else {
+                if current[i].nextDueDate == new.nextDueDate {
+                    current[i].nextDueDate = old.nextDueDate
+                } else { partial = true }
+                if current[i].savedSoFar == new.savedSoFar {
+                    current[i].savedSoFar = old.savedSoFar
+                }
+                if current[i].amount == new.amount {
+                    current[i].amount = old.amount
+                }
+                if current[i].name == new.name { current[i].name = old.name }
+            }
+        }
+        return partial
     }
 
     func hasFingerprint(_ fp: String) -> Bool {
@@ -202,7 +720,7 @@ final class Store: ObservableObject {
     /// Runs on launch/foreground; each occurrence is rolled forward so it
     /// can never be charged twice. Missed periods are caught up (capped).
     func processAutoBills() {
-        if processingBills { return }
+        if processingBills || dataWarning != nil { return }
         processingBills = true
         defer { processingBills = false }
         let today = Calendar.current.startOfDay(for: Date())
@@ -271,31 +789,79 @@ final class Store: ObservableObject {
         showToast("سجلنا مصروف \(Money.fmt(amount)) · \(note)")
     }
 
-    // MARK: - Seed / backup import-export
+    // MARK: - Import (validated + confirmed) / unified export
 
-    /// Accepts either the seed structure (appSettings/...) or a full app backup.
-    /// Returns a user-facing result message.
-    func importJSON(_ raw: Data) -> String {
-        if let text = String(data: raw, encoding: .utf8),
-           text.contains("\"appSettings\""),
-           let seed = try? JSONDecoder().decode(SeedFile.self, from: raw) {
-            var d = data
-            d.applySeed(seed)
-            data = d
-            processAutoBills()
-            return "تم استيراد بياناتك وتفعيل المحرك. كل الأرقام قابلة للتعديل من إعدادات المالية."
+    /// Validate structure without touching data. Rejects unrelated JSON
+    /// such as `{}` — tolerant decoding alone would accept it and wipe
+    /// everything. Returns a preview for the confirmation dialog.
+    func validateImport(_ raw: Data) -> ImportValidation {
+        guard let obj = try? JSONSerialization.jsonObject(with: raw),
+              let dict = obj as? [String: Any], !dict.isEmpty else {
+            return .failure("الملف غير صالح، تأكد إنه JSON بالبنية الصحيحة. ما غيّرنا شي.")
         }
-        if let decoded = try? JSONDecoder().decode(AppData.self, from: raw) {
+        if dict["appSettings"] != nil {
+            guard let seed = try? JSONDecoder().decode(SeedFile.self, from: raw),
+                  let settings = seed.appSettings,
+                  settings.currentBalance != nil
+                    || !(seed.incomeRules ?? []).isEmpty
+                    || !(seed.recurringBills ?? []).isEmpty
+                    || !(seed.templates ?? []).isEmpty
+                    || !(seed.debts ?? []).isEmpty
+            else {
+                return .failure("ملف البذرة ناقص أو غير متعلق بالتطبيق، ما غيّرنا شي.")
+            }
+            let bills = seed.recurringBills?.count ?? 0
+            let debts = seed.debts?.count ?? 0
+            return .success(ImportPreview(
+                isSeed: true,
+                summary: "بيانات أولية (بذرة): \(bills) فاتورة و\(debts) دين. بتستبدل إعدادات المالية والفواتير والديون الحالية. بناخذ نسخة احتياطية من بياناتك الحالية قبل الاستبدال."))
+        }
+        guard DataFile.isPlausibleAppData(raw),
+              let decoded = try? JSONDecoder().decode(AppData.self, from: raw)
+        else {
+            return .failure("هذا مو ملف نسخة احتياطية من أموري، ما غيّرنا شي.")
+        }
+        return .success(ImportPreview(
+            isSeed: false,
+            summary: "نسخة احتياطية كاملة: \(decoded.transactions.count) عملية و\(decoded.debts.count) دين و\(decoded.bills.count) فاتورة. بتستبدل كل بياناتك الحالية. بناخذ نسخة احتياطية منها قبل الاستبدال."))
+    }
+
+    /// Apply a previously validated import after user confirmation.
+    /// Always snapshots current data first.
+    func applyImport(_ raw: Data) -> String {
+        switch validateImport(raw) {
+        case .failure(let message):
+            return message
+        case .success(let preview):
+            DataFile.makePreReplaceBackup()
+            DataFile.unblockSaving()
+            dataWarning = nil
+            if preview.isSeed {
+                guard let seed = try? JSONDecoder().decode(SeedFile.self,
+                                                           from: raw)
+                else { return "الملف غير صالح، ما غيّرنا شي." }
+                var d = data
+                d.applySeed(seed)
+                data = d
+                DataFile.saveAndWait(d)
+                processAutoBills()
+                return "تم استيراد بياناتك وتفعيل المحرك. كل الأرقام قابلة للتعديل من إعدادات المالية."
+            }
+            guard let decoded = try? JSONDecoder().decode(AppData.self,
+                                                          from: raw)
+            else { return "الملف غير صالح، ما غيّرنا شي." }
             data = decoded
+            DataFile.saveAndWait(decoded)
             processAutoBills()
             return "تم استرجاع النسخة الاحتياطية بنجاح."
         }
-        return "الملف غير صالح، تأكد إنه JSON بالبنية الصحيحة."
     }
 
-    func seedExportData() -> Data {
+    /// The one and only export format: a complete app backup.
+    /// (Seed format is import-only, for first-time setup.)
+    func backupExportData() -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return (try? encoder.encode(data.seedExport())) ?? Data()
+        return (try? encoder.encode(data)) ?? Data()
     }
 }

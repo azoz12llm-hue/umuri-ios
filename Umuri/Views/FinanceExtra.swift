@@ -440,6 +440,7 @@ struct BillEditView: View {
     @State private var target: Double = 0
     @State private var active = true
     @State private var loaded = false
+    @State private var confirmDelete = false
 
     var body: some View {
         financeSheet(title: bill == nil ? "فاتورة جديدة" : "تعديل الفاتورة") {
@@ -495,11 +496,21 @@ struct BillEditView: View {
             GoldButton(title: "حفظ", icon: "checkmark") { save() }
             if let bill {
                 Button(role: .destructive) {
-                    store.data.bills.removeAll { $0.id == bill.id }
-                    dismiss()
+                    confirmDelete = true
                 } label: {
                     Text("حذف الفاتورة").font(.headline)
                         .frame(maxWidth: .infinity)
+                }
+                .confirmationDialog("حذف فاتورة \(bill.name)؟",
+                                    isPresented: $confirmDelete,
+                                    titleVisibility: .visible) {
+                    Button("احذفها", role: .destructive) {
+                        store.data.bills.removeAll { $0.id == bill.id }
+                        dismiss()
+                    }
+                    Button("إلغاء", role: .cancel) {}
+                } message: {
+                    Text("بينحذف بندها ومحجوزها من المحرك. تقدر ترجعها من نسخة احتياطية لو احتجتها.")
                 }
             }
         }
@@ -633,9 +644,13 @@ struct FinanceSettingsSection: View {
     @EnvironmentObject var store: Store
     @State private var showTemplate = false
     @State private var showImport = false
-    @State private var exportingSeed = false
+    @State private var exportingBackup = false
     @State private var importingFile = false
     @State private var message = ""
+    @State private var pendingImport: Data? = nil
+    @State private var pendingSummary = ""
+    @State private var restoreCandidate: BackupFile? = nil
+    @State private var backups: [BackupFile] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -685,7 +700,7 @@ struct FinanceSettingsSection: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "النسخ الاحتياطي والاستيراد")
-                Text("استورد بياناتك بصيغة JSON مرة وحدة، وبعدها كل شي ديناميكي وقابل للتعديل. أو صدّر نسخة بنفس البنية.")
+                Text("التصدير دايماً نسخة احتياطية كاملة. الاستيراد يقبل نسخة كاملة، أو بيانات بذرة أولية مرة وحدة، وبعد تأكيدك وناخذ نسخة من الحالية قبل أي استبدال.")
                     .font(.subheadline).foregroundStyle(DS.muted)
                 GoldButton(title: "استيراد JSON (لصق)", icon: "doc.on.clipboard.fill") {
                     showImport = true
@@ -694,12 +709,30 @@ struct FinanceSettingsSection: View {
                     Button("استيراد ملف") { importingFile = true }
                         .font(.headline).foregroundStyle(DS.gold)
                         .frame(maxWidth: .infinity)
-                    Button("تصدير JSON") { exportingSeed = true }
+                    Button("تصدير نسخة كاملة") { exportingBackup = true }
                         .font(.headline).foregroundStyle(DS.gold)
                         .frame(maxWidth: .infinity)
                 }
                 if !message.isEmpty {
                     Text(message).font(.subheadline).foregroundStyle(DS.amber)
+                }
+                Divider().overlay(DS.line)
+                Text("نسخ احتياطية تلقائية يومية (آخر 7 أيام):")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(DS.beige)
+                if backups.isEmpty {
+                    Text("ما فيه نسخ بعد، بتتكون مع أول حفظ.")
+                        .font(.caption).foregroundStyle(DS.muted)
+                } else {
+                    ForEach(backups) { backup in
+                        HStack {
+                            Text(backup.title)
+                                .font(.caption).foregroundStyle(DS.muted)
+                            Spacer()
+                            Button("استرجاع") { restoreCandidate = backup }
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(DS.gold)
+                        }
+                    }
                 }
                 Divider().overlay(DS.line)
                 Text("رابط الخصم السريع من الاختصارات:")
@@ -717,10 +750,41 @@ struct FinanceSettingsSection: View {
         .sheet(isPresented: $showImport) {
             financeSheetWrap(store: store) { SeedImportView() }
         }
-        .fileExporter(isPresented: $exportingSeed,
-                      document: JSONDocument(data: store.seedExportData()),
+        .onAppear { backups = DataFile.listBackups() }
+        .confirmationDialog("تأكيد الاستيراد", isPresented: Binding(
+            get: { pendingImport != nil },
+            set: { if !$0 { pendingImport = nil } }),
+            titleVisibility: .visible) {
+            Button("استبدل بياناتي", role: .destructive) {
+                if let raw = pendingImport {
+                    message = store.applyImport(raw)
+                    backups = DataFile.listBackups()
+                }
+                pendingImport = nil
+            }
+            Button("إلغاء", role: .cancel) { pendingImport = nil }
+        } message: {
+            Text(pendingSummary)
+        }
+        .confirmationDialog("استرجاع النسخة الاحتياطية؟", isPresented: Binding(
+            get: { restoreCandidate != nil },
+            set: { if !$0 { restoreCandidate = nil } }),
+            titleVisibility: .visible) {
+            Button("استرجعها", role: .destructive) {
+                if let backup = restoreCandidate {
+                    message = store.restoreBackup(backup)
+                    backups = DataFile.listBackups()
+                }
+                restoreCandidate = nil
+            }
+            Button("إلغاء", role: .cancel) { restoreCandidate = nil }
+        } message: {
+            Text("بياناتك الحالية بتستبدل بالنسخة المختارة، وبناخذ نسخة منها قبل الاستبدال.")
+        }
+        .fileExporter(isPresented: $exportingBackup,
+                      document: JSONDocument(data: store.backupExportData()),
                       contentType: .json,
-                      defaultFilename: "umuri-finance") { _ in }
+                      defaultFilename: "umuri-backup") { _ in }
         .fileImporter(isPresented: $importingFile,
                       allowedContentTypes: [.json]) { result in
             switch result {
@@ -728,7 +792,13 @@ struct FinanceSettingsSection: View {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 if let raw = try? Data(contentsOf: url) {
-                    message = store.importJSON(raw)
+                    switch store.validateImport(raw) {
+                    case .success(let preview):
+                        pendingSummary = preview.summary
+                        pendingImport = raw
+                    case .failure(let error):
+                        message = error
+                    }
                 } else {
                     message = "تعذر قراءة الملف."
                 }
@@ -744,6 +814,8 @@ struct SeedImportView: View {
     @Environment(\.dismiss) var dismiss
     @State private var text = ""
     @State private var message = ""
+    @State private var pendingRaw: Data? = nil
+    @State private var pendingSummary = ""
 
     var body: some View {
         financeSheet(title: "استيراد JSON") {
@@ -771,16 +843,36 @@ struct SeedImportView: View {
                 }
             }
             .card()
-            GoldButton(title: "استيراد وتطبيق", icon: "checkmark") {
+            GoldButton(title: "تحقق واستورد", icon: "checkmark") {
                 guard let raw = text.data(using: .utf8), !text.isEmpty else {
                     message = "الصق الـ JSON أولاً."
                     return
                 }
-                message = store.importJSON(raw)
-                if message.contains("تم") {
-                    Haptics.success()
-                    dismiss()
+                switch store.validateImport(raw) {
+                case .success(let preview):
+                    pendingSummary = preview.summary
+                    pendingRaw = raw
+                case .failure(let error):
+                    message = error
                 }
+            }
+            .confirmationDialog("تأكيد الاستيراد", isPresented: Binding(
+                get: { pendingRaw != nil },
+                set: { if !$0 { pendingRaw = nil } }),
+                titleVisibility: .visible) {
+                Button("استبدل بياناتي", role: .destructive) {
+                    if let raw = pendingRaw {
+                        message = store.applyImport(raw)
+                        if message.contains("تم") {
+                            Haptics.success()
+                            dismiss()
+                        }
+                    }
+                    pendingRaw = nil
+                }
+                Button("إلغاء", role: .cancel) { pendingRaw = nil }
+            } message: {
+                Text(pendingSummary)
             }
         }
     }

@@ -338,8 +338,13 @@ struct FinanceView: View {
                                 GridItem(.flexible())], spacing: 10) {
                 ForEach(data.presets) { preset in
                     Button {
-                        store.addExpense(amount: preset.amount, title: preset.title,
-                                         category: preset.category)
+                        if let txnId = store.addExpense(
+                            amount: preset.amount, title: preset.title,
+                            category: preset.category) {
+                            store.showToast(
+                                "خصمنا \(Money.fmt(preset.amount)) · \(preset.title)",
+                                undoTxnId: txnId)
+                        }
                         Haptics.success()
                     } label: {
                         VStack(spacing: 6) {
@@ -624,13 +629,13 @@ struct TransactionsSection: View {
             get: { undoCandidate != nil },
             set: { if !$0 { undoCandidate = nil } }),
             titleVisibility: .visible) {
-            Button("تراجع وارجع للحالة قبلها", role: .destructive) {
+            Button("تراجع عن هذي العملية بس", role: .destructive) {
                 if let txn = undoCandidate { store.undo(txnId: txn.id) }
                 undoCandidate = nil
             }
             Button("إلغاء", role: .cancel) { undoCandidate = nil }
         } message: {
-            Text("بيرجع الرصيد والمحجوزات والديون والفواتير مثل ما كانت قبل هذي العملية بالضبط، وتنحذف هي وأي عملية بعدها.")
+            Text("بينعكس أثر هذي العملية وحدها، وعملياتك وإضافاتك اللي بعدها تبقى مثل ما هي.")
         }
     }
 }

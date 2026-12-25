@@ -26,6 +26,7 @@ struct RootView: View {
     @EnvironmentObject var store: Store
     @State private var tab = 0
     @State private var showQuickAdd = false
+    @State private var showDataWarning = false
 
     var body: some View {
         TabView(selection: $tab) {
@@ -54,6 +55,15 @@ struct RootView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DS.beige)
                         .lineLimit(2)
+                    if let undoId = store.toastUndoTxnId {
+                        Button("تراجع") {
+                            store.toastMessage = nil
+                            store.toastUndoTxnId = nil
+                            store.undo(txnId: undoId)
+                        }
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(DS.gold)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -65,6 +75,23 @@ struct RootView: View {
             }
         }
         .animation(.spring(duration: 0.35), value: store.toastMessage)
+        .onAppear { showDataWarning = store.dataWarning != nil }
+        .onChange(of: store.dataWarning) { _, warning in
+            if warning != nil { showDataWarning = true }
+        }
+        .alert("تنبيه حماية البيانات", isPresented: $showDataWarning) {
+            if let latest = DataFile.listBackups().first {
+                Button("استرجاع آخر نسخة احتياطية") {
+                    store.showToast(store.restoreBackup(latest))
+                }
+            }
+            Button("البدء من جديد", role: .destructive) {
+                store.startFreshAfterCorruption()
+            }
+            Button("لاحقاً", role: .cancel) {}
+        } message: {
+            Text(store.dataWarning ?? "")
+        }
         .sheet(isPresented: $showQuickAdd) {
             QuickAddView()
                 .environmentObject(store)

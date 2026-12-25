@@ -48,6 +48,10 @@ struct AddExpenseIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        // Never write over a corrupted data file from a shortcut.
+        if case .corrupted = DataFile.loadOutcome() {
+            return .result(dialog: "ملف بيانات أموري تالف والحفظ موقوف لحمايته. افتح التطبيق واسترجع نسخة احتياطية أولاً.")
+        }
         var data = DataFile.load()
         let snapString = (try? JSONEncoder().encode(data.makeSnapshot()))?.base64EncodedString() ?? ""
         data.balance -= amount
@@ -55,13 +59,16 @@ struct AddExpenseIntent: AppIntent {
             data.weekendAllowanceRemaining =
                 max(data.weekendAllowanceRemaining - amount, 0)
         }
+        let afterString = (try? JSONEncoder().encode(data.makeSnapshot()))?.base64EncodedString() ?? ""
         data.transactions.append(Txn(amount: -amount, title: note,
                                      category: CategoryClassifier.guess(from: note),
                                      source: "حر", balanceAfter: data.balance,
-                                     snapshot: snapString))
+                                     snapshot: snapString,
+                                     afterSnapshot: afterString))
         if data.transactions.count > 25 {
             for i in 0..<(data.transactions.count - 25) {
                 data.transactions[i].snapshot = ""
+                data.transactions[i].afterSnapshot = ""
             }
         }
         DataFile.saveAndWait(data)

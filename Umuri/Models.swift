@@ -48,35 +48,36 @@ extension AppData {
     /// Tolerant decoder: data saved by older versions (missing new keys) still opens.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        balance = try c.decodeIfPresent(Double.self, forKey: .balance) ?? 0
-        cashBalance = try c.decodeIfPresent(Double.self, forKey: .cashBalance) ?? 0
-        buffer = try c.decodeIfPresent(Double.self, forKey: .buffer) ?? 0
-        salaryAmount = try c.decodeIfPresent(Double.self, forKey: .salaryAmount) ?? 0
-        salaryDay = try c.decodeIfPresent(Int.self, forKey: .salaryDay) ?? 26
-        hideAmounts = try c.decodeIfPresent(Bool.self, forKey: .hideAmounts) ?? false
-        botAddress = try c.decodeIfPresent(String.self, forKey: .botAddress) ?? ""
-        transactions = try c.decodeIfPresent([Txn].self, forKey: .transactions) ?? []
-        reservations = try c.decodeIfPresent([Reservation].self, forKey: .reservations) ?? []
-        debts = try c.decodeIfPresent([Debt].self, forKey: .debts) ?? []
-        tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
-        presets = try c.decodeIfPresent([Preset].self, forKey: .presets) ?? Preset.defaults
-        goals = try c.decodeIfPresent([SavingsGoal].self, forKey: .goals) ?? []
-        wishlist = try c.decodeIfPresent([WishItem].self, forKey: .wishlist) ?? []
-        subscriptions = try c.decodeIfPresent([Subscription].self, forKey: .subscriptions) ?? []
-        events = try c.decodeIfPresent([CalEvent].self, forKey: .events) ?? []
-        recurring = try c.decodeIfPresent([Recurring].self, forKey: .recurring) ?? []
-        muster = try c.decodeIfPresent(MusterSettings.self, forKey: .muster) ?? MusterSettings()
-        setupDone = try c.decodeIfPresent(Bool.self, forKey: .setupDone) ?? false
-        vacationMode = try c.decodeIfPresent(Bool.self, forKey: .vacationMode) ?? false
-        weekendAllowanceRemaining = try c.decodeIfPresent(Double.self, forKey: .weekendAllowanceRemaining) ?? 0
-        defaultMonthlyWeekendBudget = try c.decodeIfPresent(Double.self, forKey: .defaultMonthlyWeekendBudget) ?? 0
-        currentWeekPrepCompleted = try c.decodeIfPresent(Bool.self, forKey: .currentWeekPrepCompleted) ?? false
-        prepExcludedSunday = try c.decodeIfPresent(Date.self, forKey: .prepExcludedSunday)
-        bills = try c.decodeIfPresent([RecurringBill].self, forKey: .bills) ?? []
-        prepTemplates = try c.decodeIfPresent([PrepTemplate].self, forKey: .prepTemplates) ?? []
-        lastPaydayAt = try c.decodeIfPresent(Date.self, forKey: .lastPaydayAt)
-        lastDeepLink = try c.decodeIfPresent(String.self, forKey: .lastDeepLink)
-        lastDeepLinkAt = try c.decodeIfPresent(Date.self, forKey: .lastDeepLinkAt)
+        balance = (try? c.decodeIfPresent(Double.self, forKey: .balance) ) ?? 0
+        cashBalance = (try? c.decodeIfPresent(Double.self, forKey: .cashBalance) ) ?? 0
+        buffer = (try? c.decodeIfPresent(Double.self, forKey: .buffer) ) ?? 0
+        salaryAmount = (try? c.decodeIfPresent(Double.self, forKey: .salaryAmount) ) ?? 0
+        salaryDay = (try? c.decodeIfPresent(Int.self, forKey: .salaryDay) ) ?? 26
+        hideAmounts = (try? c.decodeIfPresent(Bool.self, forKey: .hideAmounts) ) ?? false
+        botAddress = (try? c.decodeIfPresent(String.self, forKey: .botAddress) ) ?? ""
+        transactions = lossyArray(c, .transactions)
+        reservations = lossyArray(c, .reservations)
+        debts = lossyArray(c, .debts)
+        tasks = lossyArray(c, .tasks)
+        presets = lossyArray(c, .presets)
+        if presets.isEmpty { presets = Preset.defaults }
+        goals = lossyArray(c, .goals)
+        wishlist = lossyArray(c, .wishlist)
+        subscriptions = lossyArray(c, .subscriptions)
+        events = lossyArray(c, .events)
+        recurring = lossyArray(c, .recurring)
+        muster = (try? c.decodeIfPresent(MusterSettings.self, forKey: .muster) ) ?? MusterSettings()
+        setupDone = (try? c.decodeIfPresent(Bool.self, forKey: .setupDone) ) ?? false
+        vacationMode = (try? c.decodeIfPresent(Bool.self, forKey: .vacationMode) ) ?? false
+        weekendAllowanceRemaining = (try? c.decodeIfPresent(Double.self, forKey: .weekendAllowanceRemaining) ) ?? 0
+        defaultMonthlyWeekendBudget = (try? c.decodeIfPresent(Double.self, forKey: .defaultMonthlyWeekendBudget) ) ?? 0
+        currentWeekPrepCompleted = (try? c.decodeIfPresent(Bool.self, forKey: .currentWeekPrepCompleted) ) ?? false
+        prepExcludedSunday = (try? c.decodeIfPresent(Date.self, forKey: .prepExcludedSunday)) ?? nil
+        bills = lossyArray(c, .bills)
+        prepTemplates = lossyArray(c, .prepTemplates)
+        lastPaydayAt = (try? c.decodeIfPresent(Date.self, forKey: .lastPaydayAt)) ?? nil
+        lastDeepLink = (try? c.decodeIfPresent(String.self, forKey: .lastDeepLink)) ?? nil
+        lastDeepLinkAt = (try? c.decodeIfPresent(Date.self, forKey: .lastDeepLinkAt)) ?? nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -152,9 +153,10 @@ struct Txn: Codable, Identifiable {
     var balanceAfter: Double = 0
     var fingerprint: String = ""
     var snapshot: String = ""    // base64 FinanceSnapshot taken BEFORE this txn
+    var afterSnapshot: String = "" // base64 FinanceSnapshot taken AFTER this txn (v1.2+)
 }
 
-struct Reservation: Codable, Identifiable {
+struct Reservation: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var title: String
     var amount: Double
@@ -163,13 +165,13 @@ struct Reservation: Codable, Identifiable {
     var category: String = "محجوزات"
 }
 
-struct DebtPayment: Codable, Identifiable {
+struct DebtPayment: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var date: Date = Date()
     var amount: Double
 }
 
-struct Debt: Codable, Identifiable {
+struct Debt: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var name: String
     var total: Double
@@ -229,7 +231,7 @@ struct Preset: Codable, Identifiable {
     }
 }
 
-struct SavingsGoal: Codable, Identifiable {
+struct SavingsGoal: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var name: String
     var target: Double
@@ -268,7 +270,7 @@ struct Recurring: Codable, Identifiable {
 
 /// Recurring bill / sinking fund. cycleType: every_n_days | weekly | monthly_fixed_day
 /// deductionMode: auto | prompt
-struct RecurringBill: Codable, Identifiable {
+struct RecurringBill: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
     var name: String
     var amount: Double
@@ -292,7 +294,7 @@ struct RecurringBill: Codable, Identifiable {
     var daysUntilDue: Int {
         let cal = Calendar.current
         return cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
-                                  to: effectiveNextDue).day ?? 0
+                                  to: effectiveNextDue).day ) ?? 0
     }
     var cycleTitle: String {
         switch cycleType {
@@ -438,24 +440,28 @@ struct MusterSettings: Codable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let fallback = MusterSettings()
-        startMinutes = try c.decodeIfPresent(Int.self, forKey: .startMinutes)
+        startMinutes = ((try? c.decodeIfPresent(Int.self, forKey: .startMinutes)) ?? nil)
             ?? fallback.startMinutes
-        endMinutes = try c.decodeIfPresent(Int.self, forKey: .endMinutes)
+        endMinutes = ((try? c.decodeIfPresent(Int.self, forKey: .endMinutes)) ?? nil)
             ?? fallback.endMinutes
-        travelMinutes = try c.decodeIfPresent(Int.self, forKey: .travelMinutes)
+        travelMinutes = ((try? c.decodeIfPresent(Int.self, forKey: .travelMinutes)) ?? nil)
             ?? fallback.travelMinutes
-        bufferMinutes = try c.decodeIfPresent(Int.self, forKey: .bufferMinutes)
+        bufferMinutes = ((try? c.decodeIfPresent(Int.self, forKey: .bufferMinutes)) ?? nil)
             ?? fallback.bufferMinutes
-        wakeManual = try c.decodeIfPresent(Bool.self, forKey: .wakeManual) ?? false
-        manualWakeMinutes = try c.decodeIfPresent(Int.self, forKey: .manualWakeMinutes)
+        wakeManual = ((try? c.decodeIfPresent(Bool.self, forKey: .wakeManual)) ?? nil) ?? false
+        manualWakeMinutes = ((try? c.decodeIfPresent(Int.self, forKey: .manualWakeMinutes)) ?? nil)
             ?? fallback.manualWakeMinutes
-        prepTasks = try c.decodeIfPresent([PrepTask].self, forKey: .prepTasks)
-            ?? fallback.prepTasks
-        checklist = try c.decodeIfPresent([CheckItem].self, forKey: .checklist)
-            ?? fallback.checklist
-        destinationQuery = try c.decodeIfPresent(String.self, forKey: .destinationQuery)
+        prepTasks = ((try? c.decodeIfPresent([LossyElement<PrepTask>].self,
+                                             forKey: .prepTasks)) ?? nil)?
+            .compactMap { $0.value } ?? fallback.prepTasks
+        checklist = ((try? c.decodeIfPresent([LossyElement<CheckItem>].self,
+                                             forKey: .checklist)) ?? nil)?
+            .compactMap { $0.value } ?? fallback.checklist
+        destinationQuery = ((try? c.decodeIfPresent(String.self, forKey: .destinationQuery)) ?? nil)
             ?? fallback.destinationQuery
-        history = try c.decodeIfPresent([MusterLog].self, forKey: .history) ?? []
+        history = ((try? c.decodeIfPresent([LossyElement<MusterLog>].self,
+                                           forKey: .history)) ?? nil)?
+            .compactMap { $0.value } ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -920,7 +926,7 @@ extension AppData {
         }
         if let seedDebts = seed.debts {
             debts = seedDebts.map { d in
-                let total = d.totalAmount ?? 0
+                let total = d.totalAmount ) ?? 0
                 let remaining = d.remainingAmount ?? total
                 var debt = Debt(name: d.name ?? "دين", total: total,
                                 note: d.note ?? "")
@@ -948,64 +954,270 @@ extension AppData {
         }
         setupDone = true
     }
+}
 
-    /// Export current finance state in the same seed structure.
-    func seedExport() -> SeedFile {
-        SeedFile(
-            schemaVersion: 1,
-            appSettings: SeedSettings(
-                currency: "SAR",
-                currentBalance: balance,
-                lastUpdated: DateHelpers.dayString(Date()),
-                vacationMode: vacationMode,
-                safeBufferTarget: buffer,
-                weekendAllowanceRemaining: weekendAllowanceRemaining,
-                defaultMonthlyWeekendBudget: defaultMonthlyWeekendBudget,
-                currentWeekPrepCompleted: prepDoneThisWeek),
-            incomeRules: [SeedIncome(id: "salary", name: "الراتب الشهري",
-                                     amount: salaryAmount,
-                                     cycleType: "monthly_fixed_day",
-                                     dayOfMonth: salaryDay,
-                                     triggerPaydayWizard: true)],
-            recurringBills: bills.map { b in
-                SeedBill(id: b.id, name: b.name, amount: b.amount,
-                         cycleType: b.cycleType, cycleValue: b.cycleValue,
-                         nextDueDate: DateHelpers.dayString(b.effectiveNextDue),
-                         dayOfMonth: b.dayOfMonth,
-                         autoPromptBeforeDays: b.autoPromptBeforeDays,
-                         deductionMode: b.deductionMode,
-                         pauseInVacation: b.pauseInVacation,
-                         isSinkingFund: b.isSinkingFund,
-                         savedSoFar: b.savedSoFar,
-                         targetAmount: b.targetAmount,
-                         active: b.active)
-            },
-            templates: prepTemplates.map { t in
-                SeedTemplate(id: t.id, name: t.name,
-                             prepDayOfWeek: t.prepDayOfWeek,
-                             pauseInVacation: t.pauseInVacation,
-                             items: t.items.map { item in
-                                 SeedTemplateItem(id: item.id, label: item.label,
-                                                  amount: item.amount,
-                                                  checked: item.checked)
-                             })
-            },
-            debts: debts.filter { !$0.owedToMe }.map { d in
-                SeedDebt(id: d.id.uuidString, name: d.name,
-                         totalAmount: d.total,
-                         remainingAmount: d.remaining,
-                         priority: d.priority,
-                         status: d.isCompleted ? "completed"
-                             : (d.isDeferred ? "deferred" : "active"),
-                         dueDate: DateHelpers.dayString(d.dueDate),
-                         note: d.note,
-                         paidDeposit: d.paidDeposit)
-            },
-            transactions: transactions.map { t in
-                SeedTxn(id: t.id.uuidString,
-                        date: DateHelpers.dayString(t.date),
-                        amount: t.amount, title: t.title,
-                        note: nil, category: t.category)
-            })
+
+// MARK: - Tolerant decoding for inner structs (v1.2 phase 1)
+//
+// Synthesized Codable throws when a non-optional key is missing, so one new
+// field would make an old saved file unreadable. These decoders read every
+// field with decodeIfPresent + a default, keeping the exact same JSON keys.
+// A field with a wrong type falls back to its default instead of failing
+// the whole file. Memberwise initializers are preserved (extension inits).
+
+struct AnyCodingKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? = nil
+    init(_ string: String) { stringValue = string }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
+}
+
+extension KeyedDecodingContainer where Key == AnyCodingKey {
+    func value<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+        (try? decodeIfPresent(type, forKey: AnyCodingKey(key))) ?? nil
+    }
+    /// Array where one malformed element is skipped, not fatal.
+    func lossy<T: Decodable>(_ type: T.Type, _ key: String) -> [T] {
+        guard let wrapped = value([LossyElement<T>].self, key) else { return [] }
+        return wrapped.compactMap { $0.value }
+    }
+}
+
+struct LossyElement<T: Decodable>: Decodable {
+    var value: T?
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
+private func lossyArray<T: Decodable>(
+    _ c: KeyedDecodingContainer<AppData.CodingKeys>,
+    _ key: AppData.CodingKeys
+) -> [T] {
+    guard let wrapped = (try? c.decodeIfPresent([LossyElement<T>].self,
+                                                forKey: key)) ?? nil
+    else { return [] }
+    return wrapped.compactMap { $0.value }
+}
+
+extension Txn {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        date = c.value(Date.self, "date") ?? Date()
+        amount = c.value(Double.self, "amount") ?? 0
+        title = c.value(String.self, "title") ?? "عملية"
+        category = c.value(String.self, "category") ?? "عام"
+        source = c.value(String.self, "source") ?? "حر"
+        balanceAfter = c.value(Double.self, "balanceAfter") ?? 0
+        fingerprint = c.value(String.self, "fingerprint") ?? ""
+        snapshot = c.value(String.self, "snapshot") ?? ""
+        afterSnapshot = c.value(String.self, "afterSnapshot") ?? ""
+    }
+}
+
+extension Reservation {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        title = c.value(String.self, "title") ?? "محجوز"
+        amount = c.value(Double.self, "amount") ?? 0
+        spent = c.value(Bool.self, "spent") ?? false
+        date = c.value(Date.self, "date")
+        category = c.value(String.self, "category") ?? "محجوزات"
+    }
+}
+
+extension DebtPayment {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        date = c.value(Date.self, "date") ?? Date()
+        amount = c.value(Double.self, "amount") ?? 0
+    }
+}
+
+extension Debt {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        name = c.value(String.self, "name") ?? "دين"
+        total = c.value(Double.self, "total") ?? 0
+        installment = c.value(Double.self, "installment") ?? 0
+        dueDay = c.value(Int.self, "dueDay") ?? 26
+        owedToMe = c.value(Bool.self, "owedToMe") ?? false
+        note = c.value(String.self, "note") ?? ""
+        createdAt = c.value(Date.self, "createdAt") ?? Date()
+        completedAt = c.value(Date.self, "completedAt")
+        payments = c.lossy(DebtPayment.self, "payments")
+        priority = c.value(Int.self, "priority")
+        status = c.value(String.self, "status")
+        dueDate = c.value(Date.self, "dueDate")
+        paidDeposit = c.value(Double.self, "paidDeposit")
+        basePaid = c.value(Double.self, "basePaid")
+    }
+}
+
+extension TaskItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        title = c.value(String.self, "title") ?? ""
+        done = c.value(Bool.self, "done") ?? false
+        date = c.value(Date.self, "date") ?? Date()
+        isNote = c.value(Bool.self, "isNote") ?? false
+    }
+}
+
+extension Preset {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        title = c.value(String.self, "title") ?? "خصم سريع"
+        amount = c.value(Double.self, "amount") ?? 0
+        category = c.value(String.self, "category") ?? "عام"
+        icon = c.value(String.self, "icon") ?? "bolt.fill"
+    }
+}
+
+extension SavingsGoal {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        name = c.value(String.self, "name") ?? "هدف"
+        target = c.value(Double.self, "target") ?? 0
+        saved = c.value(Double.self, "saved") ?? 0
+    }
+}
+
+extension WishItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        name = c.value(String.self, "name") ?? "مشترى"
+        price = c.value(Double.self, "price") ?? 0
+        note = c.value(String.self, "note") ?? ""
+    }
+}
+
+extension Subscription {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        name = c.value(String.self, "name") ?? "اشتراك"
+        amount = c.value(Double.self, "amount") ?? 0
+        renewalDay = c.value(Int.self, "renewalDay") ?? 1
+    }
+}
+
+extension CalEvent {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        title = c.value(String.self, "title") ?? "موعد"
+        date = c.value(Date.self, "date") ?? Date()
+    }
+}
+
+extension Recurring {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        title = c.value(String.self, "title") ?? "التزام"
+        amount = c.value(Double.self, "amount") ?? 0
+        day = c.value(Int.self, "day") ?? 26
+    }
+}
+
+extension RecurringBill {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(String.self, "id") ?? UUID().uuidString
+        name = c.value(String.self, "name") ?? "فاتورة"
+        amount = c.value(Double.self, "amount") ?? 0
+        cycleType = c.value(String.self, "cycleType") ?? "monthly_fixed_day"
+        cycleValue = c.value(Int.self, "cycleValue") ?? 1
+        nextDueDate = c.value(Date.self, "nextDueDate")
+        dayOfMonth = c.value(Int.self, "dayOfMonth")
+        autoPromptBeforeDays = c.value(Int.self, "autoPromptBeforeDays") ?? 3
+        deductionMode = c.value(String.self, "deductionMode") ?? "prompt"
+        pauseInVacation = c.value(Bool.self, "pauseInVacation") ?? false
+        isSinkingFund = c.value(Bool.self, "isSinkingFund") ?? false
+        savedSoFar = c.value(Double.self, "savedSoFar") ?? 0
+        targetAmount = c.value(Double.self, "targetAmount") ?? 0
+        active = c.value(Bool.self, "active") ?? true
+    }
+}
+
+extension PrepTemplateItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(String.self, "id") ?? UUID().uuidString
+        label = c.value(String.self, "label") ?? "بند"
+        amount = c.value(Double.self, "amount") ?? 0
+        checked = c.value(Bool.self, "checked") ?? true
+    }
+}
+
+extension PrepTemplate {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(String.self, "id") ?? UUID().uuidString
+        name = c.value(String.self, "name") ?? "تحضير الأسبوع"
+        prepDayOfWeek = c.value(Int.self, "prepDayOfWeek") ?? 0
+        pauseInVacation = c.value(Bool.self, "pauseInVacation") ?? true
+        items = c.lossy(PrepTemplateItem.self, "items")
+    }
+}
+
+extension PrepTask {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        title = c.value(String.self, "title") ?? "مهمة"
+        minutes = c.value(Int.self, "minutes") ?? 0
+        enabled = c.value(Bool.self, "enabled") ?? false
+        custom = c.value(Bool.self, "custom") ?? false
+    }
+}
+
+extension CheckItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        title = c.value(String.self, "title") ?? "بند"
+        done = c.value(Bool.self, "done") ?? false
+        custom = c.value(Bool.self, "custom") ?? false
+    }
+}
+
+extension MusterLog {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        date = c.value(Date.self, "date") ?? Date()
+        startMinutes = c.value(Int.self, "startMinutes") ?? 20 * 60
+        endMinutes = c.value(Int.self, "endMinutes")
+    }
+}
+
+extension FinanceSnapshot {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        balance = c.value(Double.self, "balance") ?? 0
+        cashBalance = c.value(Double.self, "cashBalance") ?? 0
+        buffer = c.value(Double.self, "buffer") ?? 0
+        reservations = c.lossy(Reservation.self, "reservations")
+        debts = c.lossy(Debt.self, "debts")
+        goals = c.lossy(SavingsGoal.self, "goals")
+        bills = c.value([LossyElement<RecurringBill>].self, "bills")?
+            .compactMap { $0.value }
+        weekendAllowanceRemaining = c.value(Double.self,
+                                            "weekendAllowanceRemaining")
+        vacationMode = c.value(Bool.self, "vacationMode")
+        currentWeekPrepCompleted = c.value(Bool.self, "currentWeekPrepCompleted")
+        prepExcludedSunday = c.value(Date.self, "prepExcludedSunday")
+        lastPaydayAt = c.value(Date.self, "lastPaydayAt")
     }
 }

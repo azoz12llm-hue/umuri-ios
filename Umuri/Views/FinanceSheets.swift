@@ -541,6 +541,7 @@ struct DebtDetailView: View {
     let debtId: UUID
     @State private var payment: Double = 0
     @State private var showEdit = false
+    @State private var confirmDelete = false
 
     private var debt: Debt? { store.data.debts.first { $0.id == debtId } }
 
@@ -608,8 +609,18 @@ struct DebtDetailView: View {
                             .foregroundStyle(DS.gold)
                         Spacer()
                         Button("حذف", role: .destructive) {
-                            store.data.debts.removeAll { $0.id == debtId }
-                            dismiss()
+                            confirmDelete = true
+                        }
+                        .confirmationDialog("حذف دين \(debt.name)؟",
+                                            isPresented: $confirmDelete,
+                                            titleVisibility: .visible) {
+                            Button("احذفه", role: .destructive) {
+                                store.data.debts.removeAll { $0.id == debtId }
+                                dismiss()
+                            }
+                            Button("إلغاء", role: .cancel) {}
+                        } message: {
+                            Text("بينحذف الدين وسجل دفعاته نهائياً من التطبيق.")
                         }
                     }
                 } else {

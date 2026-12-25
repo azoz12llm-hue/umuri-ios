@@ -228,6 +228,7 @@ struct GoalCard: View {
     @EnvironmentObject var store: Store
     let goal: SavingsGoal
     @State private var addAmount: Double = 0
+    @State private var confirmDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -257,9 +258,19 @@ struct GoalCard: View {
                 .font(.headline).foregroundStyle(DS.gold)
                 .padding(.top, 18)
                 Button(role: .destructive) {
-                    store.data.goals.removeAll { $0.id == goal.id }
+                    confirmDelete = true
                 } label: { Image(systemName: "trash") }
                     .padding(.top, 18)
+                    .confirmationDialog("حذف هدف \(goal.name)؟",
+                                        isPresented: $confirmDelete,
+                                        titleVisibility: .visible) {
+                        Button("احذفه", role: .destructive) {
+                            store.data.goals.removeAll { $0.id == goal.id }
+                        }
+                        Button("إلغاء", role: .cancel) {}
+                    } message: {
+                        Text("بينحذف الهدف وسجل جمعه من التطبيق.")
+                    }
             }
         }
         .card()
@@ -273,6 +284,7 @@ struct WishlistView: View {
     @State private var name = ""
     @State private var price: Double = 0
     @State private var note = ""
+    @State private var deleteCandidate: WishItem? = nil
 
     var body: some View {
         ScrollView {
@@ -310,7 +322,7 @@ struct WishlistView: View {
                             }
                             .font(.subheadline.weight(.bold)).foregroundStyle(DS.gold)
                             Button(role: .destructive) {
-                                store.data.wishlist.removeAll { $0.id == item.id }
+                                deleteCandidate = item
                             } label: { Image(systemName: "trash") }
                         }
                     }
@@ -338,6 +350,20 @@ struct WishlistView: View {
             .padding(16)
         }
         .screenBG()
+        .confirmationDialog("حذف المشترى المؤجل؟", isPresented: Binding(
+            get: { deleteCandidate != nil },
+            set: { if !$0 { deleteCandidate = nil } }),
+            titleVisibility: .visible) {
+            Button("احذفه", role: .destructive) {
+                if let item = deleteCandidate {
+                    store.data.wishlist.removeAll { $0.id == item.id }
+                }
+                deleteCandidate = nil
+            }
+            Button("إلغاء", role: .cancel) { deleteCandidate = nil }
+        } message: {
+            Text(deleteCandidate.map { "بينحذف \($0.name) من قائمة المؤجلات." } ?? "")
+        }
         .navigationTitle("مشتريات مؤجلة")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -382,6 +408,8 @@ struct SettingsView: View {
     @State private var confirmReset = false
     @State private var importMessage = ""
     @State private var showReconcile = false
+    @State private var pendingImport: Data? = nil
+    @State private var pendingSummary = ""
 
     var body: some View {
         ScrollView {
@@ -482,7 +510,13 @@ struct SettingsView: View {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 if let raw = try? Data(contentsOf: url) {
-                    importMessage = store.importJSON(raw)
+                    switch store.validateImport(raw) {
+                    case .success(let preview):
+                        pendingSummary = preview.summary
+                        pendingImport = raw
+                    case .failure(let error):
+                        importMessage = error
+                    }
                 } else {
                     importMessage = "الملف غير صالح."
                 }
@@ -493,14 +527,28 @@ struct SettingsView: View {
         .sheet(isPresented: $showReconcile) {
             financeSheetWrap(store: store) { ReconcileView() }
         }
+        .confirmationDialog("تأكيد الاستيراد", isPresented: Binding(
+            get: { pendingImport != nil },
+            set: { if !$0 { pendingImport = nil } }),
+            titleVisibility: .visible) {
+            Button("استبدل بياناتي", role: .destructive) {
+                if let raw = pendingImport {
+                    importMessage = store.applyImport(raw)
+                }
+                pendingImport = nil
+            }
+            Button("إلغاء", role: .cancel) { pendingImport = nil }
+        } message: {
+            Text(pendingSummary)
+        }
         .confirmationDialog("تصفير كل البيانات؟", isPresented: $confirmReset,
                             titleVisibility: .visible) {
             Button("صفّر كل شي", role: .destructive) {
-                store.data = AppData()
+                store.resetAllData()
             }
             Button("إلغاء", role: .cancel) {}
         } message: {
-            Text("بينحذف كل شي نهائياً. صدّر نسخة احتياطية أولاً لو تحتاجها.")
+            Text("بناخذ نسخة احتياطية تلقائية قبل التصفير تقدر تسترجعها من المالية، وبعدها تنمسح البيانات الحالية.")
         }
     }
 }

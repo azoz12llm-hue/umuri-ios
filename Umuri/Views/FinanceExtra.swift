@@ -93,7 +93,11 @@ struct PrepChecklistView: View {
                 }
                 .card()
 
-                GoldButton(title: "اعتماد التحضير", icon: "checkmark") { approve() }
+                GoldButton(title: store.data.prepDoneThisWeek
+                               ? "معتمد هالأسبوع" : "اعتماد التحضير",
+                           icon: "checkmark") { approve() }
+                    .opacity(store.data.prepDoneThisWeek ? 0.45 : 1)
+                    .disabled(store.data.prepDoneThisWeek)
                 Text("بينخصم مجموع المحدد فقط، وينخفض عدد التحضيرات المحجوزة تلقائياً.")
                     .font(.caption).foregroundStyle(DS.muted)
                     .multilineTextAlignment(.center)
@@ -108,6 +112,11 @@ struct PrepChecklistView: View {
     }
 
     private func approve() {
+        // Never deduct twice for the same week.
+        guard !store.data.prepDoneThisWeek else {
+            store.showToast("تحضير هالأسبوع معتمد من قبل، ما خصمنا مرة ثانية")
+            return
+        }
         let total = checkedTotal
         let editedItems = items
         store.record(amount: -total, title: "تحضير الأسبوع",
@@ -214,7 +223,10 @@ struct PaydayWizardView: View {
         }
         let billsTotal = data.bills
             .filter { $0.active && !$0.isSinkingFund }
-            .reduce(0) { $0 + $1.amount }
+            .reduce(0) {
+                $0 + Double(data.billOccurrences($1, until: end).count)
+                    * $1.amount
+            }
         return Double(sundays) * data.prepTemplateTotal + billsTotal
     }
     private var plannedOut: Double { debtPayment + investment }
@@ -308,8 +320,8 @@ struct PaydayWizardView: View {
             d.weekendAllowanceRemaining = weekend
             if weekend > 0 { d.defaultMonthlyWeekendBudget = weekend }
             d.lastPaydayAt = Date()
-            d.currentWeekPrepCompleted = false
-            d.prepExcludedSunday = nil
+            // A prep already paid for the coming Sunday stays paid;
+            // payday must not reset its state.
             if invest > 0 {
                 d.reservations.append(Reservation(title: "مخصص استثمار",
                                                   amount: invest,
@@ -652,6 +664,9 @@ struct FinanceSettingsSection: View {
     @State private var pendingSummary = ""
     @State private var restoreCandidate: BackupFile? = nil
     @State private var backups: [BackupFile] = []
+    @State private var budgetCategory = "مقصف ومطاعم"
+    @State private var budgetLimit: Double = 0
+    @State private var spendKey = Keychain.get("spendLinkKey")
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -682,6 +697,10 @@ struct FinanceSettingsSection: View {
                     get: { store.data.hideAmounts },
                     set: { store.data.hideAmounts = $0 }))
                     .tint(DS.gold).foregroundStyle(DS.beige)
+                Toggle("ملخص الخميس (تنبيه 6 مساءً)", isOn: Binding(
+                    get: { store.data.thursdaySummaryEnabled },
+                    set: { store.data.thursdaySummaryEnabled = $0 }))
+                    .tint(DS.gold).foregroundStyle(DS.beige)
                 Button {
                     showTemplate = true
                 } label: {
@@ -698,6 +717,9 @@ struct FinanceSettingsSection: View {
                 .buttonStyle(.plain)
             }
             .card()
+
+            categoryBudgetsCard
+            spendLinkCard
 
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "النسخ الاحتياطي والاستيراد")
@@ -736,12 +758,8 @@ struct FinanceSettingsSection: View {
                     }
                 }
                 Divider().overlay(DS.line)
-                Text("رابط الخصم السريع من الاختصارات:")
+                Text("رابط الخصم السريع من الاختصارات مضبوط من بطاقة «مفتاح رابط الخصم» فوق.")
                     .font(.caption).foregroundStyle(DS.muted)
-                Text(verbatim: "umuri://spend?amount=31&note=غداء&category=weekend")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(DS.beige)
-                    .textSelection(.enabled)
             }
             .card()
         }
@@ -807,6 +825,123 @@ struct FinanceSettingsSection: View {
                 message = "تعذر قراءة الملف."
             }
         }
+    }
+}
+
+extension FinanceSettingsSection {
+    fileprivate var categoryBudgetsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: "ميزانية كل فئة")
+            Text("حط حداً شهرياً لأي فئة، وننبهك إذا وصل صرفك 80٪ منه.")
+                .font(.subheadline).foregroundStyle(DS.muted)
+            ForEach(store.data.categoryBudgets) { budget in
+                let spent = store.data.monthSpend(category: budget.category)
+                let ratio = budget.monthlyLimit > 0
+                    ? min(spent / budget.monthlyLimit, 1) : 0
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(budget.category).foregroundStyle(DS.beige)
+                        Spacer()
+                        Text("\(Money.fmt(spent, hide: store.data.hideAmounts)) من \(Money.fmt(budget.monthlyLimit, hide: store.data.hideAmounts)) · \(Int(ratio * 100))٪")
+                            .font(.caption).monospacedDigit()
+                            .foregroundStyle(ratio >= 1 ? DS.red
+                                             : (ratio >= 0.8 ? DS.amber
+                                                : DS.muted))
+                        Button(role: .destructive) {
+                            store.data.categoryBudgets
+                                .removeAll { $0.id == budget.id }
+                        } label: { Image(systemName: "trash") }
+                            .accessibilityLabel("حذف ميزانية \(budget.category)")
+                    }
+                    ProgressView(value: ratio)
+                        .tint(ratio >= 1 ? DS.red
+                              : (ratio >= 0.8 ? DS.amber : DS.emerald))
+                }
+            }
+            HStack(spacing: 10) {
+                TextField("الفئة", text: $budgetCategory)
+                    .foregroundStyle(DS.beige).padding(12)
+                    .background(RoundedRectangle(cornerRadius: 14)
+                        .fill(DS.surface2))
+                AmountField(label: "الحد الشهري", value: $budgetLimit)
+                    .frame(width: 130)
+            }
+            Button("حفظ الميزانية") {
+                let clean = budgetCategory.trimmingCharacters(
+                    in: .whitespaces)
+                guard !clean.isEmpty, budgetLimit > 0 else { return }
+                if let i = store.data.categoryBudgets
+                    .firstIndex(where: { $0.category == clean }) {
+                    store.data.categoryBudgets[i].monthlyLimit = budgetLimit
+                } else {
+                    store.data.categoryBudgets.append(
+                        CategoryBudget(category: clean,
+                                       monthlyLimit: budgetLimit))
+                }
+                budgetLimit = 0
+                Haptics.success()
+            }
+            .font(.headline).foregroundStyle(DS.gold)
+        }
+        .card()
+    }
+
+    fileprivate var spendLinkCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: "مفتاح رابط الخصم")
+            Text("رابط umuri://spend يخصم من رصيدك، فاحمه بمفتاح سري تحطه باختصارك. ما ينفرض المفتاح إلا إذا فعّلت المفتاح تحت، عشان اختصارك الحالي ما ينكسر فجأة: ولّد المفتاح، ضيفه لاختصارك، وبعدها فعّل الفرض.")
+                .font(.subheadline).foregroundStyle(DS.muted)
+            if spendKey.isEmpty {
+                Button("توليد مفتاح سري") {
+                    let key = String(UUID().uuidString
+                        .replacingOccurrences(of: "-", with: "")
+                        .prefix(20)).lowercased()
+                    Keychain.set(key, for: "spendLinkKey")
+                    spendKey = key
+                    Haptics.success()
+                }
+                .font(.headline).foregroundStyle(DS.gold)
+            } else {
+                Text(verbatim: "key=" + spendKey)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(DS.beige)
+                    .textSelection(.enabled)
+                Text(verbatim: "umuri://spend?amount=31&note=غداء&key="
+                     + spendKey)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(DS.muted)
+                    .textSelection(.enabled)
+                HStack(spacing: 16) {
+                    Button("نسخ الرابط") {
+                        UIPasteboard.general.string =
+                            "umuri://spend?amount=31&note=غداء&key="
+                            + spendKey
+                        store.showToast("نسخنا رابط الخصم بمفتاحه")
+                    }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DS.gold)
+                    Button("توليد مفتاح جديد") {
+                        let key = String(UUID().uuidString
+                            .replacingOccurrences(of: "-", with: "")
+                            .prefix(20)).lowercased()
+                        Keychain.set(key, for: "spendLinkKey")
+                        spendKey = key
+                        store.showToast("مفتاح جديد، حدّث اختصارك عليه")
+                    }
+                    .font(.subheadline).foregroundStyle(DS.amber)
+                }
+                Toggle("فرض المفتاح على كل رابط خصم", isOn: Binding(
+                    get: { store.data.spendLinkKeyEnabled },
+                    set: { store.data.spendLinkKeyEnabled = $0 }))
+                    .tint(DS.gold).foregroundStyle(DS.beige)
+                if !store.data.spendLinkKeyEnabled {
+                    Label("الفرض موقوف: رابط الخصم يشتغل بدون مفتاح لين تفعّله",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(DS.amber)
+                }
+            }
+        }
+        .card()
     }
 }
 

@@ -5,6 +5,7 @@ struct HomeView: View {
     @Binding var showQuickAdd: Bool
     @State private var showPrep = false
     @State private var showWhatIf = false
+    @State private var detail: FinanceDetail? = nil
 
     private var data: AppData { store.data }
     /// Thu(5)/Fri(6)/Sat(7): muster emphasis. Other days: finance emphasis.
@@ -33,6 +34,9 @@ struct HomeView: View {
                         financeCards
                         musterCard
                     }
+                    if Calendar.current.component(.weekday, from: Date()) >= 5 {
+                        thursdaySummary
+                    }
                     quickActions
                     tasksSection
                     upcomingSection
@@ -48,17 +52,26 @@ struct HomeView: View {
             .sheet(isPresented: $showWhatIf) {
                 financeSheetWrap(store: store) { WhatIfView() }
             }
+            .sheet(item: $detail) { item in
+                financeSheetWrap(store: store) {
+                    FinanceDetailView(detail: item)
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(greeting + "، عبدالعزيز")
+                Text(data.displayName.isEmpty
+                     ? greeting
+                     : greeting + "، " + data.displayName)
                     .font(.title2.weight(.bold))
                     .foregroundStyle(DS.beige)
                 Text(musterMode ? "وضع التحضير: ركّز على انطلاقك السبت"
-                                : "وضع الويكند: ماليتك وبوتك باختصار")
+                                : "وضع الويكند: ماليتك باختصار")
                     .font(.subheadline)
                     .foregroundStyle(DS.muted)
             }
@@ -71,11 +84,40 @@ struct HomeView: View {
                     .padding(10)
                     .background(Circle().fill(DS.surface2))
             }
+            .accessibilityLabel(data.hideAmounts ? "إظهار المبالغ"
+                                                 : "إخفاء المبالغ")
         }
     }
 
     private var financeCards: some View {
         VStack(spacing: 12) {
+            Button { detail = .todaySpend } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 3) {
+                        Text("تقدر تصرف اليوم")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.muted)
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(DS.gold.opacity(0.85))
+                    }
+                    Text(Money.fmt(data.spendTodayHeadline,
+                                   hide: data.hideAmounts))
+                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(DS.emerald)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: data.spendTodayHeadline)
+                    Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · \(data.riskLevel.title) · اضغط للتفصيل")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.riskColor(data.riskLevel))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .card()
+            .accessibilityLabel("تقدر تصرف اليوم، اضغط للتفصيل")
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("متاح للصرف بأمان").font(.caption).foregroundStyle(DS.muted)
@@ -151,6 +193,45 @@ struct HomeView: View {
         .card()
     }
 
+    private var thursdaySummary: some View {
+        let due = data.bills.filter {
+            $0.active && !$0.isSinkingFund && $0.daysUntilDue <= 7
+        }.sorted { $0.daysUntilDue < $1.daysUntilDue }
+        let departureMinutes = data.muster.startMinutes
+            - data.muster.travelMinutes - data.muster.bufferMinutes
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "ملخص الخميس")
+            if due.isEmpty {
+                Text("ما عليك فواتير مستحقة هالأسبوع.")
+                    .font(.subheadline).foregroundStyle(DS.muted)
+            } else {
+                ForEach(due) { bill in
+                    HStack {
+                        Text(bill.name).foregroundStyle(DS.beige)
+                        Spacer()
+                        Text("\(Money.fmt(bill.amount, hide: data.hideAmounts)) · \(bill.daysUntilDue <= 0 ? "مستحقة" : "بعد \(bill.daysUntilDue) يوم")")
+                            .font(.caption).monospacedDigit()
+                            .foregroundStyle(DS.amber)
+                    }
+                }
+            }
+            Divider().overlay(DS.line)
+            HStack(spacing: 12) {
+                StatBlock(label: "متاح الويكند",
+                          value: Money.fmt(data.safeAvailable,
+                                           hide: data.hideAmounts),
+                          color: DS.emerald)
+                StatBlock(label: "تقدر تصرف اليوم",
+                          value: Money.fmt(data.spendTodayHeadline,
+                                           hide: data.hideAmounts),
+                          color: DS.gold)
+                StatBlock(label: "انطلاقك السبت",
+                          value: TimeFmt.twelve(departureMinutes))
+            }
+        }
+        .card()
+    }
+
     private var quickActions: some View {
         VStack(spacing: 12) {
             GoldButton(title: "إضافة سريعة", icon: "plus") { showQuickAdd = true }
@@ -183,7 +264,9 @@ struct HomeView: View {
 
     private var tasksSection: some View {
         let today = data.tasks.filter {
-            Calendar.current.isDateInToday($0.date) && !$0.isNote
+            !$0.isNote && (Calendar.current.isDateInToday($0.date)
+                           || (!$0.done && $0.date
+                               < Calendar.current.startOfDay(for: Date())))
         }
         return VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "مهام اليوم")

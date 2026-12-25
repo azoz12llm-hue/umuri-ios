@@ -19,9 +19,9 @@ struct FinanceView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     Picker("القسم", selection: $segment) {
-                        Text("نظرة عامة").tag(0)
-                        Text("الديون والالتزامات").tag(1)
-                        Text("السجل والإعدادات").tag(2)
+                        Text("نظرة").tag(0)
+                        Text("ديون").tag(1)
+                        Text("السجل").tag(2)
                     }
                     .pickerStyle(.segmented)
 
@@ -33,7 +33,19 @@ struct FinanceView: View {
                         ReservationsSection()
                     } else {
                         TransactionsSection()
-                        FinanceSettingsSection()
+                        NavigationLink {
+                            SettingsView().environmentObject(store)
+                        } label: {
+                            HStack {
+                                Label("الإعدادات", systemImage: "gearshape.fill")
+                                    .foregroundStyle(DS.beige)
+                                Spacer()
+                                Image(systemName: "chevron.left")
+                                    .foregroundStyle(DS.muted)
+                            }
+                            .card(padding: 14)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(16)
@@ -51,6 +63,8 @@ struct FinanceView: View {
                               ? "eye.slash.fill" : "eye.fill")
                             .foregroundStyle(DS.gold)
                     }
+                    .accessibilityLabel(data.hideAmounts
+                                        ? "إظهار المبالغ" : "إخفاء المبالغ")
                 }
             }
             .sheet(isPresented: $showCustom) {
@@ -93,6 +107,7 @@ struct FinanceView: View {
             dueAlerts
             quickActions
             presetsSection
+            if !data.categoryBudgets.isEmpty { categoryBudgetsSection }
             FinanceCharts(onDetail: { detail = $0 })
         }
     }
@@ -141,6 +156,31 @@ struct FinanceView: View {
 
     private var pocketsCard: some View {
         VStack(spacing: 14) {
+            Button { detail = .todaySpend } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 3) {
+                        Text("تقدر تصرف اليوم").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.muted)
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(DS.gold.opacity(0.85))
+                    }
+                    Text(Money.fmt(data.spendTodayHeadline,
+                                   hide: data.hideAmounts))
+                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(DS.emerald)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: data.spendTodayHeadline)
+                    Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · اضغط الرقم ويطلع لك تفصيله")
+                        .font(.caption).foregroundStyle(DS.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("تقدر تصرف اليوم، اضغط للتفصيل")
+            Divider().overlay(DS.line)
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Button { detail = .balance } label: {
@@ -190,7 +230,8 @@ struct FinanceView: View {
 
             splitBar
 
-            HStack(spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible()),
+                                GridItem(.flexible())], spacing: 12) {
                 tappableStat(.safe, label: "متاح للصرف بأمان",
                              value: Money.fmt(data.safeAvailable, hide: data.hideAmounts),
                              color: DS.emerald)
@@ -200,6 +241,8 @@ struct FinanceView: View {
                 tappableStat(.surplus, label: "فائض للديون والأمان",
                              value: Money.fmt(data.surplusCarried, hide: data.hideAmounts),
                              color: data.surplusCarried >= 0 ? DS.gold : DS.red)
+                tappableStat(.cash, label: "كاش",
+                             value: Money.fmt(data.cashBalance, hide: data.hideAmounts))
             }
 
             VStack(spacing: 6) {
@@ -215,7 +258,8 @@ struct FinanceView: View {
                 }
             }
 
-            HStack(spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible()),
+                                GridItem(.flexible())], spacing: 12) {
                 tappableStat(.dailyCap, label: "سقفك اليومي",
                              value: Money.fmt(data.dailyCap, hide: data.hideAmounts),
                              color: DS.riskColor(data.riskLevel))
@@ -226,8 +270,10 @@ struct FinanceView: View {
                 tappableStat(.risk, label: "مؤشر الخطر",
                              value: data.riskLevel.title,
                              color: DS.riskColor(data.riskLevel))
-                tappableStat(.cash, label: "كاش",
-                             value: Money.fmt(data.cashBalance, hide: data.hideAmounts))
+                tappableStat(.monthExpenses, label: "مصاريف هالشهر",
+                             value: Money.fmt(data.monthExpenses,
+                                              hide: data.hideAmounts),
+                             color: DS.orange)
             }
             Text("سقف الويكند = المتاح موزعاً على \(data.remainingWeekendDaysUntilSalary) يوم ويكند (خميس/جمعة/سبت) باقية قبل الراتب.")
                 .font(.caption2).foregroundStyle(DS.muted)
@@ -341,41 +387,73 @@ struct FinanceView: View {
     // MARK: quick actions
 
     private var quickActions: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                actionButton("تحضير الأسبوع", "checklist") { showPrep = true }
-                actionButton("مصروف / إيداع", "plus.circle.fill") { showCustom = true }
+        Menu {
+            Button { showCustom = true } label: {
+                Label("مصروف / إيداع", systemImage: "plus.circle.fill")
             }
-            HStack(spacing: 12) {
-                actionButton("يمدي ولا لا؟", "questionmark.circle.fill") {
-                    showWhatIf = true
-                }
-                actionButton("تسوية الرصيد", "arrow.left.arrow.right") {
-                    showReconcile = true
-                }
+            Button { showPrep = true } label: {
+                Label("تحضير الأسبوع", systemImage: "checklist")
             }
-            HStack(spacing: 12) {
-                actionButton("لصق رسالة البنك", "message.fill") { showSMS = true }
-                actionButton("نزل الراتب", "banknote.fill") { showPayday = true }
+            Button { showWhatIf = true } label: {
+                Label("يمدي ولا لا؟", systemImage: "questionmark.circle.fill")
             }
+            Button { showReconcile = true } label: {
+                Label("تسوية الرصيد", systemImage: "arrow.left.arrow.right")
+            }
+            Button { showSMS = true } label: {
+                Label("لصق رسالة البنك", systemImage: "message.fill")
+            }
+            Button { showPayday = true } label: {
+                Label("نزل الراتب", systemImage: "banknote.fill")
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                Text("إضافة").font(.headline)
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 16)
+            .background(RoundedRectangle(cornerRadius: 16,
+                                         style: .continuous).fill(DS.gold))
+            .foregroundStyle(Color(red: 0.09, green: 0.11, blue: 0.07))
         }
+        .accessibilityLabel("إضافة، تفتح قائمة الإجراءات المالية")
     }
 
-    private func actionButton(_ title: String, _ icon: String,
-                              _ action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.tap()
-            action()
-        } label: {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(RoundedRectangle(cornerRadius: 16).fill(DS.surface2))
-                .foregroundStyle(DS.beige)
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.line, lineWidth: 1))
+    private var categoryBudgetsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "ميزانيات الفئات")
+            ForEach(data.categoryBudgets) { budget in
+                let spent = data.monthSpend(category: budget.category)
+                let ratio = budget.monthlyLimit > 0
+                    ? min(spent / budget.monthlyLimit, 1) : 0
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(budget.category).foregroundStyle(DS.beige)
+                        Spacer()
+                        Text("\(Money.fmt(spent, hide: data.hideAmounts)) من \(Money.fmt(budget.monthlyLimit, hide: data.hideAmounts)) · \(Int(ratio * 100))٪")
+                            .font(.caption).monospacedDigit()
+                            .foregroundStyle(ratio >= 1 ? DS.red
+                                             : (ratio >= 0.8 ? DS.amber
+                                                : DS.muted))
+                    }
+                    ProgressView(value: ratio)
+                        .tint(ratio >= 1 ? DS.red
+                              : (ratio >= 0.8 ? DS.amber : DS.emerald))
+                    if ratio >= 0.8 {
+                        Text(ratio >= 1 ? "تجاوزت حد هالفئة هالشهر"
+                                        : "وصلت 80٪ من حد هالفئة، خففها")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(ratio >= 1 ? DS.red : DS.amber)
+                    }
+                }
+                .card(padding: 14)
+            }
         }
-        .buttonStyle(.plain)
     }
 
     private var presetsSection: some View {

@@ -14,45 +14,141 @@ enum ArabicText {
     }
 }
 
+// MARK: - Amount parsing (Arabic digits + thousands separators)
+
+enum AmountParser {
+    /// Parses "٥٠", "1,250", "1,250.00", "1.250,50", "12,5".
+    /// Returns nil for unparseable text instead of silently yielding 0.
+    static func parse(_ raw: String) -> Double? {
+        var text = ArabicText.normalizeDigits(raw)
+            .replacingOccurrences(of: "٬", with: ",")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        text = text.replacingOccurrences(of: " ", with: "")
+        guard !text.isEmpty else { return nil }
+        var sign = 1.0
+        if text.hasPrefix("-") { sign = -1; text.removeFirst() }
+        else if text.hasPrefix("+") { text.removeFirst() }
+        guard !text.isEmpty,
+              text.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," }),
+              text.contains(where: { $0.isNumber }) else { return nil }
+
+        let hasDot = text.contains(".")
+        let hasComma = text.contains(",")
+        var normalized = text
+        if hasDot && hasComma {
+            // The last separator is the decimal one; the other groups thousands.
+            if let lastDot = text.lastIndex(of: "."),
+               let lastComma = text.lastIndex(of: ",") {
+                if lastDot > lastComma {
+                    normalized = text.replacingOccurrences(of: ",", with: "")
+                } else {
+                    normalized = text.replacingOccurrences(of: ".", with: "")
+                        .replacingOccurrences(of: ",", with: ".")
+                }
+            }
+        } else if hasComma {
+            let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+            let grouped = parts.count > 1 && parts.dropFirst().allSatisfy { $0.count == 3 }
+            if grouped {
+                normalized = text.replacingOccurrences(of: ",", with: "")
+            } else if parts.count == 2 {
+                normalized = text.replacingOccurrences(of: ",", with: ".")
+            } else {
+                return nil
+            }
+        } else if hasDot {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count > 2 {
+                let grouped = parts.dropFirst().allSatisfy { $0.count == 3 }
+                guard grouped else { return nil }
+                normalized = text.replacingOccurrences(of: ".", with: "")
+            }
+        }
+        guard let value = Double(normalized) else { return nil }
+        return sign * value
+    }
+}
+
 // MARK: - Bank SMS parser
 
 struct SMSResult {
     var amount: Double
     var merchant: String
     var fingerprint: String
+    var isIncome: Bool = false
 }
 
 enum SMSParser {
     static func parse(_ raw: String) -> SMSResult? {
         let text = ArabicText.normalizeDigits(raw)
+        let number = #"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?"#
         let amountPatterns = [
-            #"(?:مبلغ|مدين|خصم|شراء|سحب)\D{0,12}?([0-9]+(?:\.[0-9]{1,2})?)"#,
-            #"([0-9]+(?:\.[0-9]{1,2})?)\s*(?:SAR|ر\.س|ريال)"#,
-            #"(?:SAR|ر\.س|ريال)\s*([0-9]+(?:\.[0-9]{1,2})?)"#
+            "(?:مبلغ|مدين|خصم|شراء|سحب|إيداع|ايداع|حوالة|إضافة|اضافة)\\D{0,12}?(" + number + ")",
+            "(" + number + ")\\s*(?:SAR|ر\\.س|ريال)",
+            "(?:SAR|ر\\.س|ريال)\\s*(" + number + ")"
         ]
         var amount: Double? = nil
         for pattern in amountPatterns {
-            if let v = firstCapture(pattern, in: text), let d = Double(v), d > 0 {
+            if let v = firstCapture(pattern, in: text),
+               let d = AmountParser.parse(v), d > 0 {
                 amount = d
                 break
             }
         }
         guard let amt = amount else { return nil }
 
-        var merchant = "عملية بنكية"
+        // A deposit/credit is income, never an expense. An explicit debit
+        // word wins if both somehow appear.
+        let debitWords = ["خصم", "شراء", "سحب", "مدين", "دفع"]
+        let incomeWords = ["إيداع", "ايداع", "حوالة واردة", "تم إضافة",
+                           "تمت إضافة", "أضيف", "اضيف", "راتب",
+                           "credited", "deposit"]
+        let lowered = text.lowercased()
+        let isIncome = incomeWords.contains { lowered.contains($0) }
+            && !debitWords.contains { lowered.contains($0) }
+
+        var merchant = isIncome ? "إيداع بنكي" : "عملية بنكية"
+        // "لدى/عند" name the merchant; "من" only counts when it is not
+        // "من حساب/بطاقة..." (that is the source account, not a merchant).
         let merchantPatterns = [
-            #"(?:لدى|من|عند)\s*:?\s*([^\n\r،,]{2,40})"#,
-            #"(?:At|at)\s*:?\s*([^\n\r,]{2,40})"#
+            #"(?:لدى|عند)\s*:?\s*([^\n\r،,]{2,40})"#,
+            #"(?:At|at)\s*:?\s*([^\n\r,]{2,40})"#,
+            #"(?:من)\s+(?!حساب|بطاقة|حسابك|بطاقتك)([^\n\r،,]{2,40})"#
         ]
         for pattern in merchantPatterns {
             if let v = firstCapture(pattern, in: text) {
-                let cleaned = v.trimmingCharacters(in: .whitespaces)
-                if cleaned.count >= 2 { merchant = cleaned; break }
+                var cleaned = v.trimmingCharacters(in: .whitespaces)
+                for cut in [" من حساب", " من بطاقة", " بتاريخ", " في تاريخ",
+                            " رصيد", " مبلغ"] {
+                    if let r = cleaned.range(of: cut) {
+                        cleaned = String(cleaned[..<r.lowerBound])
+                    }
+                }
+                cleaned = cleaned.trimmingCharacters(
+                    in: CharacterSet(charactersIn: " .:-"))
+                let bad = ["حساب", "بطاقة", "رصيد", "مبلغ"]
+                if cleaned.count >= 2,
+                   !bad.contains(where: { cleaned.hasPrefix($0) }) {
+                    merchant = cleaned
+                    break
+                }
             }
         }
-        let day = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
-        let fp = "sms-\(amt)-\(merchant)-\(Int(day))"
-        return SMSResult(amount: amt, merchant: merchant, fingerprint: fp)
+        // Fingerprint the whole message: two similar purchases on the same
+        // day (different balance/time/reference) are distinct operations,
+        // while pasting the exact same message twice is still caught.
+        let fp = "sms-" + stableHash(text) + "-\(amt)"
+        return SMSResult(amount: amt, merchant: merchant,
+                         fingerprint: fp, isIncome: isIncome)
+    }
+
+    private static func stableHash(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(hash, radix: 16)
     }
 
     private static func firstCapture(_ pattern: String, in text: String) -> String? {
@@ -101,7 +197,8 @@ enum MusterParser {
 
             // Numeric windows: من الساعة (2000) إلى الساعة (2030) / 2000 - 2030 / 20:00
             let times = numericTimes(in: line)
-            if times.count >= 1, isMain || isSubgroup || line.contains("الساعة") {
+            if times.count >= 1, isMain || isSubgroup || line.contains("الساعة")
+                || line.contains("التحضير") {
                 let start = times[0]
                 if !seen.contains(start) {
                     seen.insert(start)
@@ -144,15 +241,41 @@ enum MusterParser {
             #"\(([0-9]{3,4})\)"#,
             #"(?:الساعة|ساعة)\s*\(?([0-9]{3,4})\)?"#
         ]
-        // Colon form first (with optional صباحاً/مساءً adjustment).
-        if let regex = try? NSRegularExpression(pattern: patterns[0]) {
+        // Colon form first: 20:00, 8:00 مساءً, and bare "8:00 م" (evening)
+        // or "8:00 ص" (morning) with the suffix right after the time.
+        let colonPattern = #"([0-9]{1,2}):([0-9]{2})\s*(صباحاً|صباحا|مساءً|مساءا|ص|م)?(?![\u0621-\u064A])"#
+        if let regex = try? NSRegularExpression(pattern: colonPattern) {
             let range = NSRange(line.startIndex..., in: line)
             for match in regex.matches(in: line, range: range) {
                 if let hr = Range(match.range(at: 1), in: line),
                    let mr = Range(match.range(at: 2), in: line),
                    var h = Int(line[hr]), let m = Int(line[mr]), h < 24, m < 60 {
-                    if (line.contains("مساء") || line.contains("م)")) && h < 12 { h += 12 }
+                    var suffix = ""
+                    if match.numberOfRanges > 3,
+                       let sr = Range(match.range(at: 3), in: line) {
+                        suffix = String(line[sr])
+                    }
+                    let evening = suffix.hasPrefix("مساء") || suffix == "م"
+                        || (suffix.isEmpty && line.contains("مساء"))
+                    if evening && h < 12 { h += 12 }
                     result.append(h * 60 + m)
+                }
+            }
+            if !result.isEmpty { return result }
+        }
+        // Bare hour with daypart: "8 مساءً" / "8 م" / "7 صباحاً".
+        let barePattern = #"(?:الساعة\s*)?([0-9]{1,2})\s*(صباحاً|صباحا|مساءً|مساءا|ص|م)(?![\u0621-\u064A])"#
+        if let regex = try? NSRegularExpression(pattern: barePattern) {
+            let range = NSRange(line.startIndex..., in: line)
+            for match in regex.matches(in: line, range: range) {
+                if let hr = Range(match.range(at: 1), in: line),
+                   let sr = Range(match.range(at: 2), in: line),
+                   var h = Int(line[hr]), h >= 1, h <= 12 {
+                    let suffix = String(line[sr])
+                    if (suffix.hasPrefix("مساء") || suffix == "م") && h < 12 {
+                        h += 12
+                    }
+                    result.append(h * 60)
                 }
             }
             if !result.isEmpty { return result }

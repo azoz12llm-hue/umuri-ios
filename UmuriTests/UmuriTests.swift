@@ -1,0 +1,135 @@
+import XCTest
+@testable import Umuri
+
+final class AmountParserTests: XCTestCase {
+    func testArabicDigits() {
+        XCTAssertEqual(AmountParser.parse("٥٠"), 50)
+        XCTAssertEqual(AmountParser.parse("١٢٥٠٫٥٠"), 1250.50)
+    }
+    func testThousandsSeparators() {
+        XCTAssertEqual(AmountParser.parse("1,250"), 1250)
+        XCTAssertEqual(AmountParser.parse("1,250.00"), 1250)
+        XCTAssertEqual(AmountParser.parse("1.250,50"), 1250.50)
+        XCTAssertEqual(AmountParser.parse("12,5"), 12.5)
+    }
+    func testInvalidIsNilNotZero() {
+        XCTAssertNil(AmountParser.parse("abc"))
+        XCTAssertNil(AmountParser.parse(""))
+        XCTAssertNil(AmountParser.parse("1,2,3"))
+    }
+}
+
+final class SMSParserTests: XCTestCase {
+    func testGroupedAmountNotReadAsOne() {
+        let result = SMSParser.parse(
+            "شراء بمبلغ 1,250.00 SAR لدى متجر المثال من حسابك")
+        XCTAssertEqual(result?.amount, 1250)
+        XCTAssertEqual(result?.isIncome, false)
+    }
+    func testFromAccountIsNotMerchant() {
+        let result = SMSParser.parse("خصم 50 SAR من حسابك لدى مقهى النور")
+        XCTAssertEqual(result?.merchant, "مقهى النور")
+        let noMerchant = SMSParser.parse("خصم 50 SAR من حسابك")
+        XCTAssertEqual(noMerchant?.merchant, "عملية بنكية")
+    }
+    func testDepositIsIncome() {
+        let result = SMSParser.parse("إيداع راتب بمبلغ 5,000 SAR في حسابك")
+        XCTAssertEqual(result?.amount, 5000)
+        XCTAssertEqual(result?.isIncome, true)
+    }
+    func testSimilarSameDayPurchasesHaveDifferentFingerprints() {
+        let a = SMSParser.parse("شراء 20 SAR لدى مقهى رصيدك 900")
+        let b = SMSParser.parse("شراء 20 SAR لدى مقهى رصيدك 880")
+        XCTAssertNotNil(a)
+        XCTAssertNotNil(b)
+        XCTAssertNotEqual(a?.fingerprint, b?.fingerprint)
+        let again = SMSParser.parse("شراء 20 SAR لدى مقهى رصيدك 900")
+        XCTAssertEqual(a?.fingerprint, again?.fingerprint)
+    }
+}
+
+final class MusterParserTests: XCTestCase {
+    func testBareEveningSuffix() {
+        let candidates = MusterParser.parse("وقت التحضير الساعة 8:00 م")
+        XCTAssertEqual(candidates.first?.startMinutes, 20 * 60)
+    }
+    func testMorningSuffix() {
+        let candidates = MusterParser.parse("وقت التحضير 7:30 ص")
+        XCTAssertEqual(candidates.first?.startMinutes, 7 * 60 + 30)
+    }
+    func testWindowKeepsEnd() {
+        let candidates = MusterParser.parse(
+            "وقت التحضير من الساعة (2000) إلى الساعة (2045)")
+        XCTAssertEqual(candidates.first?.startMinutes, 20 * 60)
+        XCTAssertEqual(candidates.first?.endMinutes, 20 * 60 + 45)
+    }
+}
+
+final class FinanceEngineTests: XCTestCase {
+    private func date(daysFromNow days: Int) -> Date {
+        Calendar.current.date(
+            byAdding: .day, value: days,
+            to: Calendar.current.startOfDay(for: Date())) ?? Date()
+    }
+
+    func testWeeklyBillReservesEveryOccurrenceBeforeSalary() {
+        var data = AppData()
+        // Salary far enough away that a weekly bill falls due 3 times.
+        data.salaryDay = Calendar.current.component(
+            .day, from: date(daysFromNow: 20))
+        data.bills = [RecurringBill(
+            name: "أسبوعية", amount: 100, cycleType: "weekly",
+            cycleValue: 7, nextDueDate: date(daysFromNow: 1))]
+        XCTAssertGreaterThanOrEqual(data.billsReserved, 200)
+        XCTAssertEqual(data.billsReserved,
+                       Double(data.billOccurrences(
+                           data.bills[0], until: data.nextSalaryDate()).count)
+                           * 100)
+    }
+
+    func testSalaryDayAfterApprovalCountsToNextSalary() {
+        var data = AppData()
+        data.salaryDay = Calendar.current.component(.day, from: Date())
+        XCTAssertEqual(data.daysToSalary(), 0)
+        data.lastPaydayAt = Date()
+        XCTAssertGreaterThan(data.daysToSalary(), 20)
+    }
+
+    func testSpendTodayRespectsWeekendAllowance() {
+        var data = AppData()
+        data.balance = 10000
+        data.buffer = 0
+        data.weekendAllowanceRemaining = 90
+        data.defaultMonthlyWeekendBudget = 90
+        // Weekend cap spreads 90 over remaining weekend days; the
+        // headline never exceeds it.
+        XCTAssertLessThanOrEqual(data.spendTodayHeadline,
+                                 data.weekendDailyCap + 0.001)
+        XCTAssertGreaterThan(data.spendTodayHeadline, 0)
+    }
+
+    func testMonthSpendByCategory() {
+        var data = AppData()
+        data.transactions = [
+            Txn(amount: -30, title: "أ", category: "خدمات"),
+            Txn(amount: -20, title: "ب", category: "خدمات"),
+            Txn(amount: -99, title: "ج", category: "تسوق"),
+            Txn(amount: 500, title: "د", category: "خدمات")
+        ]
+        XCTAssertEqual(data.monthSpend(category: "خدمات"), 50)
+    }
+
+    func testOldDataWithoutNewKeysStillDecodes() throws {
+        let json = """
+        {"balance":100,"cashBalance":0,"buffer":10,"salaryAmount":1000,
+         "salaryDay":27,"transactions":[],"debts":[],"tasks":[],
+         "muster":{},"setupDone":true,"bills":[]}
+        """
+        let data = try JSONDecoder().decode(
+            AppData.self, from: Data(json.utf8))
+        XCTAssertEqual(data.balance, 100)
+        XCTAssertEqual(data.displayName, "")
+        XCTAssertTrue(data.categoryBudgets.isEmpty)
+        XCTAssertTrue(data.thursdaySummaryEnabled)
+    }
+}

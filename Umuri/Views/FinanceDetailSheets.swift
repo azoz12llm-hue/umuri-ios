@@ -21,6 +21,7 @@ enum FinanceDetail: Identifiable {
     case monthExpenses
     case monthNet
     case category(String)
+    case todaySpend
 
     var id: String {
         switch self {
@@ -41,6 +42,7 @@ enum FinanceDetail: Identifiable {
         case .monthExpenses: return "monthExpenses"
         case .monthNet: return "monthNet"
         case .category(let name): return "category-\(name)"
+        case .todaySpend: return "todaySpend"
         }
     }
 
@@ -63,6 +65,7 @@ enum FinanceDetail: Identifiable {
         case .monthExpenses: return "مصاريف هذا الشهر"
         case .monthNet: return "صافي هذا الشهر"
         case .category(let name): return "مصاريف: \(name)"
+        case .todaySpend: return "تقدر تصرف اليوم"
         }
     }
 }
@@ -95,6 +98,7 @@ struct FinanceDetailView: View {
                             .foregroundStyle(DS.muted)
                     }
                     .accessibilityLabel("إغلاق")
+                    .accessibilityLabel("إغلاق")
                 }
             }
         }
@@ -123,6 +127,7 @@ struct FinanceDetailView: View {
         case .monthExpenses: monthExpensesDetail
         case .monthNet: monthNetDetail
         case .category(let name): categoryDetail(name)
+        case .todaySpend: todaySpendDetail
         }
     }
 
@@ -415,14 +420,19 @@ struct FinanceDetailView: View {
         let sorted = bills.sorted { $0.effectiveNextDue < $1.effectiveNextDue }
         return VStack(spacing: 0) {
             ForEach(sorted) { bill in
-                row(bill.name, bill.amount,
-                    subtitle: "\(bill.cycleTitle) · تستحق \(bill.effectiveNextDue.formatted(date: .abbreviated, time: .omitted))")
+                let count = data.billOccurrences(
+                    bill, until: data.nextSalaryDate()).count
+                row(bill.name, data.billReservedAmount(bill),
+                    subtitle: "\(bill.cycleTitle) · تستحق \(bill.effectiveNextDue.formatted(date: .abbreviated, time: .omitted))"
+                        + (count > 1 ? " · \(count) دفعات قبل الراتب" : ""))
                 if bill.id != sorted.last?.id {
                     Divider().overlay(DS.line)
                 }
             }
             Divider().overlay(DS.line)
-            row("المجموع", sorted.reduce(0) { $0 + $1.amount }, bold: true)
+            row("المجموع", sorted.reduce(0) {
+                $0 + data.billReservedAmount($1)
+            }, bold: true)
         }
         .card(padding: 14)
     }
@@ -435,7 +445,7 @@ struct FinanceDetailView: View {
                 note("ما فيه فواتير نشطة تستحق قبل راتب يوم \(data.salaryDay).")
             } else {
                 billsList(data.billsDueBeforeSalary)
-                note("المحجوز يجمع مبلغ كل فاتورة نشطة تستحق قبل الراتب أو بيومه، مرة وحدة لكل فاتورة.")
+                note("المحجوز يجمع كل دفعة تستحق قبل الراتب أو بيومه، فالفاتورة الأسبوعية تنحجز بعدد مرات استحقاقها.")
             }
         }
     }
@@ -601,6 +611,29 @@ struct FinanceDetailView: View {
         }
     }
 
+    private var todaySpendDetail: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            hero("تقدر تصرف اليوم", money(data.spendTodayHeadline),
+                 color: DS.emerald)
+            VStack(spacing: 0) {
+                row("سقفك اليومي لين الراتب", data.dailyCap)
+                Divider().overlay(DS.line)
+                row("سقف الويكند اليومي", data.weekendDailyCap)
+                Divider().overlay(DS.line)
+                row("متاح للصرف بأمان", data.safeAvailable, color: DS.emerald)
+                Divider().overlay(DS.line)
+                row("صرفت اليوم فعلياً", data.todayExpenses, color: DS.orange)
+                Divider().overlay(DS.line)
+                row("تقدر تصرف اليوم", data.spendTodayHeadline,
+                    color: DS.emerald, bold: true)
+            }
+            .card(padding: 14)
+            note(data.weekendConfigured
+                 ? "الرقم الرئيسي هو الأصغر بين سقفك اليومي وسقف الويكند، عشان ما تاكل ميزانية الويكند بيوم واحد."
+                 : "الرقم الرئيسي هو سقفك اليومي: الحر بعد المحجوز ورصيد الأمان مقسوم على أيام الراتب. فعّل ميزانية ويكند وبيحترمها بعد.")
+        }
+    }
+
     // MARK: month numbers
 
     private var monthExpenseTxns: [Txn] {
@@ -675,13 +708,16 @@ struct FinanceDetailView: View {
     }
 
     private func categoryDetail(_ name: String) -> some View {
+        let cal = Calendar.current
         let txns = data.transactions
-            .filter { $0.amount < 0 && $0.category == name }
+            .filter { $0.amount < 0 && $0.category == name
+                && cal.isDate($0.date, equalTo: Date(),
+                              toGranularity: .month) }
             .sorted { $0.date > $1.date }
         let total = txns.reduce(0) { $0 - $1.amount }
         return VStack(alignment: .leading, spacing: 16) {
-            hero("كل مصاريف \(name)", money(total), color: DS.orange)
-            note("هذا مجموع التصنيف من كل عملياتك المسجلة، مثل ما ينحسب برسم «وين تروح فلوسك؟».")
+            hero("مصاريف \(name) هالشهر", money(total), color: DS.orange)
+            note("هذا مجموع التصنيف هالشهر بس، مثل رسم «وين تروح فلوسك؟» اللي يستبعد الديون والتسويات.")
             sectionTitle("العمليات (\(txns.count))")
             txnList(txns, emptyText: "ما فيه عمليات بهذا التصنيف.")
         }

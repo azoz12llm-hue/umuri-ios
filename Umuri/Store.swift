@@ -239,7 +239,23 @@ struct ImportPreview {
 @MainActor
 final class Store: ObservableObject {
     @Published var data: AppData {
-        didSet { DataFile.save(data) }
+        didSet {
+            DataFile.save(data)
+            scheduleNotificationRefresh()
+        }
+    }
+    private var notificationWork: DispatchWorkItem? = nil
+
+    /// Any data change (muster settings, prep tasks, bills, budgets)
+    /// re-schedules notifications, debounced so typing does not spam.
+    private func scheduleNotificationRefresh() {
+        notificationWork?.cancel()
+        let snapshot = data
+        let work = DispatchWorkItem {
+            Notifier.rescheduleAllIfAuthorized(data: snapshot)
+        }
+        notificationWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
     @Published var toastMessage: String? = nil
     @Published var toastUndoTxnId: UUID? = nil
@@ -258,7 +274,27 @@ final class Store: ObservableObject {
         if dataWarning == nil {
             migrateLegacyRecurring()
             processAutoBills()
+            resetChecklistAfterSaturday()
+            Notifier.rescheduleAllIfAuthorized(data: data)
         }
+    }
+
+    /// The muster checklist resets once after Saturday has passed, so
+    /// last week's ticks never carry into the new week.
+    func resetChecklistAfterSaturday() {
+        let cal = Calendar.current
+        let weekday = cal.component(.weekday, from: Date())
+        guard weekday != 7 else { return } // Saturday itself: keep ticks
+        let daysSinceSaturday = weekday // Sun=1 ... Fri=6
+        guard let lastSaturday = cal.date(
+            byAdding: .day, value: -daysSinceSaturday,
+            to: cal.startOfDay(for: Date())) else { return }
+        if let marker = data.muster.lastChecklistResetSaturday,
+           cal.isDate(marker, inSameDayAs: lastSaturday) { return }
+        var d = data
+        for i in d.muster.checklist.indices { d.muster.checklist[i].done = false }
+        d.muster.lastChecklistResetSaturday = lastSaturday
+        data = d
     }
 
     private static func corruptionWarning() -> String {
@@ -287,6 +323,8 @@ final class Store: ObservableObject {
             }
             migrateLegacyRecurring()
             processAutoBills()
+            resetChecklistAfterSaturday()
+            Notifier.rescheduleAllIfAuthorized(data: data)
         case .corrupted:
             dataWarning = Self.corruptionWarning()
         }
@@ -404,6 +442,21 @@ final class Store: ObservableObject {
                 d.transactions[i].afterSnapshot = ""
             }
         }
+        // Category-budget alert the moment spending crosses 80% / 100%.
+        if amount < 0 {
+            for budget in d.categoryBudgets
+            where budget.category == category && budget.monthlyLimit > 0 {
+                let beforeSpend = data.monthSpend(category: category)
+                let afterSpend = d.monthSpend(category: category)
+                let limit = budget.monthlyLimit
+                if (beforeSpend < limit * 0.8 && afterSpend >= limit * 0.8)
+                    || (beforeSpend < limit && afterSpend >= limit) {
+                    Notifier.categoryBudgetAlert(category: category,
+                                                 spent: afterSpend,
+                                                 limit: limit)
+                }
+            }
+        }
         data = d
         return txn.id
     }
@@ -425,8 +478,10 @@ final class Store: ObservableObject {
         }
     }
 
-    func addIncome(amount: Double, title: String, category: String = "دخل") {
-        record(amount: amount, title: title, category: category, source: "حر") { d in
+    func addIncome(amount: Double, title: String, category: String = "دخل",
+                   fingerprint: String = "") {
+        record(amount: amount, title: title, category: category,
+               source: "حر", fingerprint: fingerprint) { d in
             d.balance += amount
         }
     }
@@ -761,8 +816,15 @@ final class Store: ObservableObject {
         func value(_ name: String) -> String? {
             items.first(where: { $0.name == name })?.value
         }
+        if data.spendLinkKeyEnabled {
+            let savedKey = Keychain.get("spendLinkKey")
+            guard !savedKey.isEmpty, value("key") == savedKey else {
+                showToast("رابط خصم مرفوض: المفتاح السري ناقص أو غلط")
+                return
+            }
+        }
         guard let amountText = value("amount"),
-              let amount = Double(amountText.replacingOccurrences(of: ",", with: ".")),
+              let amount = AmountParser.parse(amountText),
               amount > 0 else { return }
         // Ignore an identical link re-delivered within a few seconds.
         let fingerprint = url.absoluteString

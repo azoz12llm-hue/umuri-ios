@@ -18,6 +18,10 @@ struct MoreView: View {
                         WishlistView().environmentObject(store)
                     } label: { row("مشتريات مؤجلة", "bag.fill", "أشياء تنتظر وضعك يسمح") }
                     NavigationLink {
+                        TasksNotesView().environmentObject(store)
+                    } label: { row("مهامي وملاحظاتي", "checklist",
+                                    "كل مهامك وملاحظاتك، ما تختفي بعد يومها") }
+                    NavigationLink {
                         BillsListView().environmentObject(store)
                     } label: { row("الفواتير والاشتراكات الدورية",
                                     "repeat.circle.fill",
@@ -406,86 +410,69 @@ struct JSONDocument: FileDocument {
 
 struct SettingsView: View {
     @EnvironmentObject var store: Store
-    @State private var exporting = false
-    @State private var importing = false
     @State private var confirmReset = false
-    @State private var importMessage = ""
-    @State private var showReconcile = false
-    @State private var pendingImport: Data? = nil
-    @State private var pendingSummary = ""
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionTitle(title: "المالية")
-                    Stepper("يوم الراتب: \(store.data.salaryDay)",
-                            value: Binding(get: { store.data.salaryDay },
-                                           set: { store.data.salaryDay = $0 }),
-                            in: 1...31)
-                        .foregroundStyle(DS.beige)
-                    AmountField(label: "الراتب الشهري", value: Binding(
-                        get: { store.data.salaryAmount },
-                        set: { store.data.salaryAmount = $0 }))
-                    AmountField(label: "درع الطوارئ", value: Binding(
-                        get: { store.data.buffer },
-                        set: { store.data.buffer = $0 }))
-                    Button {
-                        showReconcile = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "arrow.left.arrow.right")
-                                .foregroundStyle(DS.gold)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("تسوية ومطابقة الرصيد مع البنك")
-                                    .foregroundStyle(DS.beige)
-                                Text("رصيد التطبيق الحين \(Money.fmt(store.data.balance, hide: store.data.hideAmounts))")
-                                    .font(.caption).foregroundStyle(DS.muted)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.left")
-                                .foregroundStyle(DS.muted)
-                        }
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14)
-                            .fill(DS.surface2))
+                    SectionTitle(title: "الشخصي")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("اسمك (يظهر بالتحية)").font(.caption)
+                            .foregroundStyle(DS.muted)
+                        TextField("اسمك", text: Binding(
+                            get: { store.data.displayName },
+                            set: { store.data.displayName = $0 }))
+                            .foregroundStyle(DS.beige).padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14)
+                                .fill(DS.surface2))
                     }
-                    .buttonStyle(.plain)
-                    Toggle("إخفاء المبالغ", isOn: Binding(
-                        get: { store.data.hideAmounts },
-                        set: { store.data.hideAmounts = $0 }))
-                        .tint(DS.gold).foregroundStyle(DS.beige)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("وجهة التحضير (للخرائط)").font(.caption)
+                            .foregroundStyle(DS.muted)
+                        TextField("اسم الوجهة أو عنوانها", text: Binding(
+                            get: { store.data.muster.destinationQuery },
+                            set: { store.data.muster.destinationQuery = $0 }))
+                            .foregroundStyle(DS.beige).padding(12)
+                            .background(RoundedRectangle(cornerRadius: 14)
+                                .fill(DS.surface2))
+                    }
                 }
                 .card()
+
+                // All finance settings, budgets, spend-link key and
+                // backup/import live here — one settings place.
+                FinanceSettingsSection()
 
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle(title: "التحضير")
                     Stepper("مدة السفر: \(store.data.muster.travelMinutes) دقيقة",
-                            value: Binding(get: { store.data.muster.travelMinutes },
-                                           set: { store.data.muster.travelMinutes = $0 }),
+                            value: Binding(
+                                get: { store.data.muster.travelMinutes },
+                                set: { store.data.muster.travelMinutes = $0 }),
                             in: 0...600, step: 10)
                         .foregroundStyle(DS.beige)
                     Stepper("احتياط الطريق: \(store.data.muster.bufferMinutes) دقيقة",
-                            value: Binding(get: { store.data.muster.bufferMinutes },
-                                           set: { store.data.muster.bufferMinutes = $0 }),
+                            value: Binding(
+                                get: { store.data.muster.bufferMinutes },
+                                set: { store.data.muster.bufferMinutes = $0 }),
                             in: 0...180, step: 15)
                         .foregroundStyle(DS.beige)
-                }
-                .card()
-
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionTitle(title: "النسخ الاحتياطي")
-                    Text("صدّر نسخة من بياناتك واحفظها بمكان آمن، وتقدر تسترجعها بأي وقت.")
-                        .font(.subheadline).foregroundStyle(DS.muted)
-                    GoldButton(title: "تصدير نسخة احتياطية", icon: "square.and.arrow.up") {
-                        exporting = true
+                    Button {
+                        Notifier.requestPermission()
+                        Notifier.scheduleAll(data: store.data)
+                        Haptics.success()
+                        store.showToast("فعّلنا التنبيهات: تحضير وفواتير وملخص خميس")
+                    } label: {
+                        Label("تفعيل التنبيهات", systemImage: "bell.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(RoundedRectangle(cornerRadius: 14)
+                                .fill(DS.surface2))
+                            .foregroundStyle(DS.beige)
                     }
-                    Button("استيراد نسخة احتياطية") { importing = true }
-                        .font(.headline).foregroundStyle(DS.gold)
-                        .frame(maxWidth: .infinity)
-                    if !importMessage.isEmpty {
-                        Text(importMessage).font(.subheadline).foregroundStyle(DS.amber)
-                    }
+                    .buttonStyle(.plain)
                 }
                 .card()
 
@@ -502,49 +489,6 @@ struct SettingsView: View {
         .screenBG()
         .navigationTitle("الإعدادات")
         .navigationBarTitleDisplayMode(.inline)
-        .fileExporter(isPresented: $exporting,
-                      document: JSONDocument(
-                        data: (try? JSONEncoder().encode(store.data)) ?? Data()),
-                      contentType: .json,
-                      defaultFilename: "umuri-backup") { _ in }
-        .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [.json]) { result in
-            switch result {
-            case .success(let url):
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                if let raw = try? Data(contentsOf: url) {
-                    switch store.validateImport(raw) {
-                    case .success(let preview):
-                        pendingSummary = preview.summary
-                        pendingImport = raw
-                    case .failure(let error):
-                        importMessage = error
-                    }
-                } else {
-                    importMessage = "الملف غير صالح."
-                }
-            case .failure:
-                importMessage = "تعذر قراءة الملف."
-            }
-        }
-        .sheet(isPresented: $showReconcile) {
-            financeSheetWrap(store: store) { ReconcileView() }
-        }
-        .confirmationDialog("تأكيد الاستيراد", isPresented: Binding(
-            get: { pendingImport != nil },
-            set: { if !$0 { pendingImport = nil } }),
-            titleVisibility: .visible) {
-            Button("استبدل بياناتي", role: .destructive) {
-                if let raw = pendingImport {
-                    importMessage = store.applyImport(raw)
-                }
-                pendingImport = nil
-            }
-            Button("إلغاء", role: .cancel) { pendingImport = nil }
-        } message: {
-            Text(pendingSummary)
-        }
         .confirmationDialog("تصفير كل البيانات؟", isPresented: $confirmReset,
                             titleVisibility: .visible) {
             Button("صفّر كل شي", role: .destructive) {
@@ -552,7 +496,7 @@ struct SettingsView: View {
             }
             Button("إلغاء", role: .cancel) {}
         } message: {
-            Text("بناخذ نسخة احتياطية تلقائية قبل التصفير تقدر تسترجعها من المالية، وبعدها تنمسح البيانات الحالية.")
+            Text("بناخذ نسخة احتياطية تلقائية قبل التصفير تقدر تسترجعها من الإعدادات، وبعدها تنمسح البيانات الحالية.")
         }
     }
 }
@@ -613,5 +557,153 @@ struct UpdateCheckView: View {
         } catch {
             status = "تعذر التحقق، تأكد من اتصالك وحاول مرة ثانية."
         }
+    }
+}
+
+// MARK: - Tasks & notes (all of them, not just today's)
+
+struct TasksNotesView: View {
+    @EnvironmentObject var store: Store
+    @State private var newText = ""
+    @State private var newIsNote = false
+    @State private var deleteCandidate: TaskItem? = nil
+
+    private var tasks: [TaskItem] {
+        store.data.tasks.filter { !$0.isNote }
+            .sorted { ($0.done ? 1 : 0, $0.date) < ($1.done ? 1 : 0, $1.date) }
+    }
+    private var notes: [TaskItem] {
+        store.data.tasks.filter { $0.isNote }
+            .sorted { $0.date > $1.date }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle(title: "المهام")
+                    if tasks.isEmpty {
+                        Text("ما عندك مهام. أضف وحدة تحت أو من الإضافة السريعة.")
+                            .font(.subheadline).foregroundStyle(DS.muted)
+                    }
+                    ForEach(tasks) { task in
+                        HStack(spacing: 12) {
+                            Button {
+                                if let i = store.data.tasks
+                                    .firstIndex(where: { $0.id == task.id }) {
+                                    store.data.tasks[i].done.toggle()
+                                }
+                                Haptics.tap()
+                            } label: {
+                                Image(systemName: task.done
+                                      ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(task.done ? DS.emerald
+                                                               : DS.muted)
+                                    .font(.title3)
+                            }
+                            .accessibilityLabel(task.done
+                                ? "إلغاء إنجاز المهمة" : "إنجاز المهمة")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(task.title)
+                                    .foregroundStyle(task.done ? DS.muted
+                                                               : DS.beige)
+                                    .strikethrough(task.done)
+                                Text(taskDateText(task))
+                                    .font(.caption)
+                                    .foregroundStyle(isOverdue(task)
+                                                     ? DS.orange : DS.muted)
+                            }
+                            Spacer()
+                            deleteButton(task)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+                .card(padding: 14)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle(title: "الملاحظات")
+                    if notes.isEmpty {
+                        Text("ما عندك ملاحظات محفوظة.")
+                            .font(.subheadline).foregroundStyle(DS.muted)
+                    }
+                    ForEach(notes) { note in
+                        HStack(spacing: 12) {
+                            Image(systemName: "note.text")
+                                .foregroundStyle(DS.gold)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(note.title).foregroundStyle(DS.beige)
+                                Text(note.date.formatted(
+                                    date: .abbreviated, time: .shortened))
+                                    .font(.caption).foregroundStyle(DS.muted)
+                            }
+                            Spacer()
+                            deleteButton(note)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+                .card(padding: 14)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("النوع", selection: $newIsNote) {
+                        Text("مهمة").tag(false)
+                        Text("ملاحظة").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    TextField(newIsNote ? "اكتب ملاحظتك" : "اكتب مهمتك",
+                              text: $newText)
+                        .foregroundStyle(DS.beige).padding(12)
+                        .background(RoundedRectangle(cornerRadius: 14)
+                            .fill(DS.surface2))
+                    GoldButton(title: "أضف", icon: "plus") {
+                        let clean = newText.trimmingCharacters(
+                            in: .whitespaces)
+                        guard !clean.isEmpty else { return }
+                        store.data.tasks.append(
+                            TaskItem(title: clean, isNote: newIsNote))
+                        newText = ""
+                        Haptics.success()
+                    }
+                }
+                .card()
+            }
+            .padding(16)
+        }
+        .keyboardDone()
+        .screenBG()
+        .navigationTitle("مهامي وملاحظاتي")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("حذف العنصر؟", isPresented: Binding(
+            get: { deleteCandidate != nil },
+            set: { if !$0 { deleteCandidate = nil } }),
+            titleVisibility: .visible) {
+            Button("احذفه", role: .destructive) {
+                if let item = deleteCandidate {
+                    store.data.tasks.removeAll { $0.id == item.id }
+                }
+                deleteCandidate = nil
+            }
+            Button("إلغاء", role: .cancel) { deleteCandidate = nil }
+        } message: {
+            Text(deleteCandidate.map { "بينحذف: \($0.title)" } ?? "")
+        }
+    }
+
+    private func deleteButton(_ item: TaskItem) -> some View {
+        Button(role: .destructive) {
+            deleteCandidate = item
+        } label: { Image(systemName: "trash") }
+            .accessibilityLabel(item.isNote ? "حذف الملاحظة" : "حذف المهمة")
+    }
+
+    private func isOverdue(_ task: TaskItem) -> Bool {
+        !task.done && task.date < Calendar.current.startOfDay(for: Date())
+    }
+    private func taskDateText(_ task: TaskItem) -> String {
+        if Calendar.current.isDateInToday(task.date) { return "اليوم" }
+        if isOverdue(task) { return "متأخرة من " + task.date.formatted(
+            date: .abbreviated, time: .omitted) }
+        return task.date.formatted(date: .abbreviated, time: .omitted)
     }
 }

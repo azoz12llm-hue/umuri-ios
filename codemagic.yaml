@@ -10,7 +10,7 @@ workflows:
         - pattern: main
           include: true
     environment:
-      xcode: latest
+      xcode: "16.2"
     scripts:
       - name: Install XcodeGen
         script: brew install xcodegen
@@ -20,6 +20,17 @@ workflows:
           base64 -D -i icon.b64 -o Umuri/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
       - name: Generate Xcode project
         script: xcodegen generate
+      - name: Run unit tests
+        script: |
+          set -e
+          SIM_ID=$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          test -n "$SIM_ID"
+          xcodebuild test \
+            -project Umuri.xcodeproj \
+            -scheme Umuri \
+            -destination "id=$SIM_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
       - name: Build unsigned IPA
         script: |
           set -e
@@ -43,10 +54,6 @@ workflows:
           echo "=== EXECUTABLE ==="
           file Payload/Umuri.app/Umuri
           ls -l Payload/Umuri.app/Umuri
-      - name: Upload direct IPA link
-        script: |
-          URL=$(curl -s -F reqtype=fileupload -F fileToUpload=@Umuri-unsigned.ipa https://catbox.moe/user/api.php)
-          echo "DIRECT_IPA_URL=$URL"
     artifacts:
       - Umuri-unsigned.zip
       - Umuri-unsigned.ipa

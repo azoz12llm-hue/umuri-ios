@@ -101,7 +101,12 @@ struct FinanceCharts: View {
 
     private var categoryTotals: [(String, Double)] {
         var dict: [String: Double] = [:]
-        for txn in data.transactions where txn.amount < 0 {
+        let cal = Calendar.current
+        for txn in data.transactions
+        where txn.amount < 0
+            && cal.isDate(txn.date, equalTo: Date(), toGranularity: .month)
+            && txn.category != "ديون وأقساط" && txn.category != "تسوية"
+            && txn.source != "دين" && txn.source != "تعديل" {
             dict[txn.category, default: 0] += -txn.amount
         }
         return dict.sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
@@ -115,7 +120,7 @@ struct FinanceCharts: View {
                                 Color(red: 0.85, green: 0.75, blue: 0.55),
                                 DS.muted]
         return VStack(alignment: .leading, spacing: 12) {
-            Text("وين تروح فلوسك؟").font(.subheadline.weight(.semibold))
+            Text("وين تروح فلوسك هالشهر؟").font(.subheadline.weight(.semibold))
                 .foregroundStyle(DS.beige)
             if totals.isEmpty {
                 Text("ما فيه مصاريف مصنفة بعد.").foregroundStyle(DS.muted)
@@ -164,7 +169,8 @@ struct FinanceCharts: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("هذا الشهر").font(.subheadline.weight(.semibold))
                 .foregroundStyle(DS.beige)
-            HStack(spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible()),
+                                GridItem(.flexible())], spacing: 12) {
                 tappableStat(.monthIncome, label: "الإيداعات",
                              value: Money.fmt(data.monthIncome, hide: data.hideAmounts),
                              color: DS.emerald)
@@ -175,6 +181,10 @@ struct FinanceCharts: View {
                              value: Money.fmt(data.monthIncome - data.monthExpenses,
                                               hide: data.hideAmounts),
                              color: data.monthIncome >= data.monthExpenses ? DS.emerald : DS.red)
+                tappableStat(.todaySpend, label: "مصاريف اليوم",
+                             value: Money.fmt(data.todayExpenses,
+                                              hide: data.hideAmounts),
+                             color: DS.amber)
             }
             let ratio = data.monthIncome > 0
                 ? min(data.monthExpenses / data.monthIncome, 1) : 0

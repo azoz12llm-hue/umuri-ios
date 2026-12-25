@@ -245,7 +245,7 @@ struct SMSPasteView: View {
     var body: some View {
         sheetScreen(title: "لصق رسالة البنك") {
             VStack(alignment: .leading, spacing: 12) {
-                Text("الصق رسالة عملية الشراء أو السحب، ونستخرج المبلغ والتاجر.")
+                Text("الصق رسالة الشراء أو السحب أو الإيداع، ونستخرج المبلغ والجهة ونوع العملية.")
                     .font(.subheadline).foregroundStyle(DS.muted)
                 TextEditor(text: $text)
                     .frame(minHeight: 130)
@@ -275,21 +275,40 @@ struct SMSPasteView: View {
             if let r = result {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) {
-                        StatBlock(label: "المبلغ", value: Money.fmt(r.amount), color: DS.gold)
-                        StatBlock(label: "التاجر", value: r.merchant)
+                        StatBlock(label: r.isIncome ? "مبلغ الإيداع" : "المبلغ",
+                                  value: Money.fmt(r.amount), color: DS.gold)
+                        StatBlock(label: r.isIncome ? "الجهة" : "التاجر",
+                                  value: r.merchant)
                         StatBlock(label: "الفئة المقترحة",
-                                  value: CategoryClassifier.guess(from: r.merchant))
+                                  value: r.isIncome ? "دخل"
+                                      : CategoryClassifier.guess(from: r.merchant))
                     }
+                    Label(r.isIncome ? "هذي عملية إيداع، بتنسجل دخلاً مو مصروفاً"
+                                     : "هذي عملية خصم، بتنسجل مصروفاً",
+                          systemImage: r.isIncome ? "arrow.down.circle.fill"
+                                                  : "arrow.up.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(r.isIncome ? DS.emerald : DS.orange)
                     if store.hasFingerprint(r.fingerprint) {
                         Label("هذي العملية مسجلة من قبل، ما بنكررها",
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline).foregroundStyle(DS.amber)
                     } else {
-                        GoldButton(title: "خصم وتسجيل", icon: "checkmark") {
-                            store.addExpense(amount: r.amount, title: r.merchant,
-                                             category: CategoryClassifier
-                                                .guess(from: r.merchant),
-                                             fingerprint: r.fingerprint)
+                        GoldButton(title: r.isIncome ? "تسجيل الإيداع"
+                                                     : "خصم وتسجيل",
+                                   icon: "checkmark") {
+                            if r.isIncome {
+                                store.addIncome(amount: r.amount,
+                                                title: r.merchant,
+                                                category: "دخل",
+                                                fingerprint: r.fingerprint)
+                            } else {
+                                store.addExpense(
+                                    amount: r.amount, title: r.merchant,
+                                    category: CategoryClassifier
+                                        .guess(from: r.merchant),
+                                    fingerprint: r.fingerprint)
+                            }
                             Haptics.success()
                             dismiss()
                         }

@@ -33,6 +33,11 @@ struct AppData: Codable {
     var lastPaydayAt: Date? = nil
     var lastDeepLink: String? = nil
     var lastDeepLinkAt: Date? = nil
+    // v1.3 — optional keys with defaults so older saved data still opens.
+    var displayName: String = ""
+    var spendLinkKeyEnabled: Bool = false
+    var categoryBudgets: [CategoryBudget] = []
+    var thursdaySummaryEnabled: Bool = true
 
     enum CodingKeys: String, CodingKey {
         case balance, cashBalance, buffer, salaryAmount, salaryDay, hideAmounts
@@ -41,6 +46,8 @@ struct AppData: Codable {
         case vacationMode, weekendAllowanceRemaining, defaultMonthlyWeekendBudget
         case currentWeekPrepCompleted, prepExcludedSunday, bills, prepTemplates
         case lastPaydayAt, lastDeepLink, lastDeepLinkAt
+        case displayName, spendLinkKeyEnabled, categoryBudgets
+        case thursdaySummaryEnabled
     }
 }
 
@@ -78,6 +85,10 @@ extension AppData {
         lastPaydayAt = (try? c.decodeIfPresent(Date.self, forKey: .lastPaydayAt)) ?? nil
         lastDeepLink = (try? c.decodeIfPresent(String.self, forKey: .lastDeepLink)) ?? nil
         lastDeepLinkAt = (try? c.decodeIfPresent(Date.self, forKey: .lastDeepLinkAt)) ?? nil
+        displayName = (try? c.decodeIfPresent(String.self, forKey: .displayName)) ?? ""
+        spendLinkKeyEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .spendLinkKeyEnabled)) ?? false
+        categoryBudgets = lossyArray(c, .categoryBudgets)
+        thursdaySummaryEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .thursdaySummaryEnabled)) ?? true
     }
 
     func encode(to encoder: Encoder) throws {
@@ -111,6 +122,10 @@ extension AppData {
         try c.encodeIfPresent(lastPaydayAt, forKey: .lastPaydayAt)
         try c.encodeIfPresent(lastDeepLink, forKey: .lastDeepLink)
         try c.encodeIfPresent(lastDeepLinkAt, forKey: .lastDeepLinkAt)
+        try c.encode(displayName, forKey: .displayName)
+        try c.encode(spendLinkKeyEnabled, forKey: .spendLinkKeyEnabled)
+        try c.encode(categoryBudgets, forKey: .categoryBudgets)
+        try c.encode(thursdaySummaryEnabled, forKey: .thursdaySummaryEnabled)
     }
 }
 
@@ -244,6 +259,12 @@ struct WishItem: Codable, Identifiable {
     var name: String
     var price: Double
     var note: String = ""
+}
+
+struct CategoryBudget: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var category: String
+    var monthlyLimit: Double
 }
 
 struct Subscription: Codable, Identifiable {
@@ -426,13 +447,14 @@ struct MusterSettings: Codable {
         CheckItem(title: "ونقات الفرهول والتعليم")
     ]
     // v1.2 — decoded with defaults so older saved data still opens.
-    var destinationQuery: String = "كلية الملك عبدالعزيز الحربية"
+    var destinationQuery: String = ""
     var history: [MusterLog] = []
+    var lastChecklistResetSaturday: Date? = nil
 
     enum CodingKeys: String, CodingKey {
         case startMinutes, endMinutes, travelMinutes, bufferMinutes
         case wakeManual, manualWakeMinutes, prepTasks, checklist
-        case destinationQuery, history
+        case destinationQuery, history, lastChecklistResetSaturday
     }
 
     init() {}
@@ -462,6 +484,9 @@ struct MusterSettings: Codable {
         history = ((try? c.decodeIfPresent([LossyElement<MusterLog>].self,
                                            forKey: .history)) ?? nil)?
             .compactMap { $0.value } ?? []
+        lastChecklistResetSaturday =
+            ((try? c.decodeIfPresent(Date.self,
+                                     forKey: .lastChecklistResetSaturday)) ?? nil)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -476,6 +501,8 @@ struct MusterSettings: Codable {
         try c.encode(checklist, forKey: .checklist)
         try c.encode(destinationQuery, forKey: .destinationQuery)
         try c.encode(history, forKey: .history)
+        try c.encodeIfPresent(lastChecklistResetSaturday,
+                              forKey: .lastChecklistResetSaturday)
     }
 }
 
@@ -496,7 +523,7 @@ enum RiskLevel: Int, CaseIterable {
         switch self {
         case .excellent: return "وضعك المالي ممتاز، خلك ماشي على الخطة."
         case .caution: return "سقفك اليومي نزل، خفف مطاعم وكافيهات اليومين الجاية."
-        case .danger: return "بدأت تسحب من درع الطوارئ، أمسك يدك فوراً."
+        case .danger: return "بدأت تسحب من رصيد الأمان، أمسك يدك فوراً."
         case .emergency: return "الباقي بالحساب فلوس التزاماتك الأساسية فقط، وقّف الصرف."
         }
     }
@@ -561,8 +588,28 @@ extension AppData {
                 && bill.effectiveNextDue <= salary
         }
     }
+    /// Every occurrence of a bill from its next due date up to `end`
+    /// (weekly / every-N-days bills can fall due several times before
+    /// salary; each one must be reserved, not just the first).
+    func billOccurrences(_ bill: RecurringBill, until end: Date) -> [Date] {
+        let cal = Calendar.current
+        let limit = cal.startOfDay(for: end)
+        var dates: [Date] = []
+        var current = bill
+        var guardSteps = 0
+        while current.effectiveNextDue <= limit && guardSteps < 60 {
+            dates.append(current.effectiveNextDue)
+            current.nextDueDate = current.rolledDueDate()
+            guardSteps += 1
+        }
+        return dates
+    }
+    func billReservedAmount(_ bill: RecurringBill) -> Double {
+        Double(billOccurrences(bill, until: nextSalaryDate()).count)
+            * bill.amount
+    }
     var billsReserved: Double {
-        billsDueBeforeSalary.reduce(0) { $0 + $1.amount }
+        billsDueBeforeSalary.reduce(0) { $0 + billReservedAmount($1) }
     }
     var sinkingReserved: Double {
         bills.filter {
@@ -641,6 +688,17 @@ extension AppData {
         let cal = Calendar.current
         let day = min(max(salaryDay, 1), 31)
         let thisMonth = DateHelpers.date(dayOfMonth: day, inMonthOf: now)
+        // Salary already approved for this cycle: count to the NEXT salary,
+        // never "0 days left" for the rest of salary day.
+        if let last = lastPaydayAt {
+            let lastDay = cal.startOfDay(for: last)
+            if lastDay >= cal.date(byAdding: .day, value: -3,
+                                   to: thisMonth) ?? thisMonth,
+               cal.startOfDay(for: now) <= thisMonth {
+                let next = cal.date(byAdding: .month, value: 1, to: now) ?? now
+                return DateHelpers.date(dayOfMonth: day, inMonthOf: next)
+            }
+        }
         if cal.startOfDay(for: now) <= thisMonth {
             return thisMonth
         }
@@ -701,6 +759,30 @@ extension AppData {
         return transactions
             .filter { $0.amount < 0 && cal.isDate($0.date, equalTo: Date(), toGranularity: .month) }
             .reduce(0) { $0 - $1.amount }
+    }
+    /// Spent today (expenses only).
+    var todayExpenses: Double {
+        transactions
+            .filter { $0.amount < 0
+                && Calendar.current.isDateInToday($0.date) }
+            .reduce(0) { $0 - $1.amount }
+    }
+    /// This month's spend in one category.
+    func monthSpend(category: String) -> Double {
+        let cal = Calendar.current
+        return transactions
+            .filter { $0.amount < 0 && $0.category == category
+                && cal.isDate($0.date, equalTo: Date(), toGranularity: .month) }
+            .reduce(0) { $0 - $1.amount }
+    }
+    /// One headline number: what you can spend today, respecting the
+    /// weekend allowance when it is configured.
+    var spendTodayHeadline: Double {
+        if weekendConfigured {
+            return max(min(weekendDailyCap, dailyCap > 0 ? dailyCap
+                           : weekendDailyCap), 0)
+        }
+        return max(dailyCap, 0)
     }
     var monthIncome: Double {
         let cal = Calendar.current
@@ -1219,5 +1301,14 @@ extension FinanceSnapshot {
         currentWeekPrepCompleted = c.value(Bool.self, "currentWeekPrepCompleted")
         prepExcludedSunday = c.value(Date.self, "prepExcludedSunday")
         lastPaydayAt = c.value(Date.self, "lastPaydayAt")
+    }
+}
+
+extension CategoryBudget {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        id = c.value(UUID.self, "id") ?? UUID()
+        category = c.value(String.self, "category") ?? "عام"
+        monthlyLimit = c.value(Double.self, "monthlyLimit") ?? 0
     }
 }

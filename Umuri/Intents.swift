@@ -60,8 +60,9 @@ struct AddExpenseIntent: AppIntent {
                 max(data.weekendAllowanceRemaining - amount, 0)
         }
         let afterString = (try? JSONEncoder().encode(data.makeSnapshot()))?.base64EncodedString() ?? ""
+        let category = CategoryClassifier.guess(from: note)
         data.transactions.append(Txn(amount: -amount, title: note,
-                                     category: CategoryClassifier.guess(from: note),
+                                     category: category,
                                      source: "حر", balanceAfter: data.balance,
                                      snapshot: snapString,
                                      afterSnapshot: afterString))
@@ -69,6 +70,15 @@ struct AddExpenseIntent: AppIntent {
             for i in 0..<(data.transactions.count - 25) {
                 data.transactions[i].snapshot = ""
                 data.transactions[i].afterSnapshot = ""
+            }
+        }
+        for budget in data.categoryBudgets
+        where budget.category == category && budget.monthlyLimit > 0 {
+            let afterSpend = data.monthSpend(category: category)
+            if afterSpend >= budget.monthlyLimit * 0.8 {
+                Notifier.categoryBudgetAlert(category: category,
+                                             spent: afterSpend,
+                                             limit: budget.monthlyLimit)
             }
         }
         DataFile.saveAndWait(data)

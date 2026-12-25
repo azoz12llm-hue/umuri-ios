@@ -9,6 +9,7 @@ struct MusterView: View {
     @State private var manualText = ""
     @State private var sleepWakeHour: Int? = nil
     @State private var newCheckTitle = ""
+    @FocusState private var manualFocused: Bool
 
     private var s: MusterSettings { store.data.muster }
     private var prepMinutes: Int {
@@ -173,6 +174,7 @@ struct MusterView: View {
                 Spacer()
                 TextField("2000", text: $manualText)
                     .keyboardType(.numberPad)
+                    .focused($manualFocused)
                     .font(.system(.title2, design: .rounded).weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(DS.beige)
@@ -180,7 +182,20 @@ struct MusterView: View {
                     .frame(width: 110)
                     .padding(.vertical, 10)
                     .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
-                    .onChange(of: manualText) { _, new in applyManual(new) }
+                    // Typing never applies a half-entered time; only a
+                    // complete HHMM on submit / focus loss is applied.
+                    .onChange(of: manualText) { _, new in
+                        let digits = ArabicText.normalizeDigits(new)
+                            .filter { $0.isNumber }
+                        let capped = String(digits.prefix(4))
+                        if capped != new { manualText = capped }
+                    }
+                    .onSubmit { applyManual(manualText) }
+                    .onChange(of: manualFocused) { _, focused in
+                        if !focused { applyManual(manualText) }
+                    }
+                Button("طبّق") { applyManual(manualText) }
+                    .font(.subheadline.weight(.bold)).foregroundStyle(DS.gold)
             }
         }
         .card()
@@ -241,8 +256,9 @@ struct MusterView: View {
 
     /// Apply a muster time from paste/manual, log it, refresh notifications.
     private func applyMusterTime(start: Int, end: Int?) {
+        let duration = max(s.endMinutes - s.startMinutes, 1)
         store.data.muster.startMinutes = start
-        if let end { store.data.muster.endMinutes = end }
+        store.data.muster.endMinutes = end ?? (start + duration)
         manualText = TimeFmt.hm(start)
         var history = store.data.muster.history
         history.insert(MusterLog(startMinutes: start, endMinutes: end), at: 0)
@@ -277,12 +293,23 @@ struct MusterView: View {
 
     private func applyManual(_ text: String) {
         let digits = ArabicText.normalizeDigits(text).filter { $0.isNumber }
-        guard digits.count >= 3, let v = Int(digits) else { return }
+        guard digits.count == 3 || digits.count == 4,
+              let v = Int(digits) else {
+            manualText = TimeFmt.hm(s.startMinutes)
+            return
+        }
         let h = v / 100
         let m = v % 100
-        guard h < 24, m < 60 else { return }
+        guard h < 24, m < 60 else {
+            manualText = TimeFmt.hm(s.startMinutes)
+            return
+        }
+        // Preserve the existing window length (e.g. an end time read from
+        // the message) instead of overwriting it with start + 30.
+        let duration = max(s.endMinutes - s.startMinutes, 1)
         store.data.muster.startMinutes = h * 60 + m
-        store.data.muster.endMinutes = h * 60 + m + 30
+        store.data.muster.endMinutes = h * 60 + m + duration
+        manualText = TimeFmt.hm(h * 60 + m)
         rescheduleNotifications()
     }
 
@@ -311,17 +338,23 @@ struct MusterView: View {
             .pickerStyle(.segmented)
 
             if s.wakeManual {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach([10, 11, 12, 13, 14], id: \.self) { h in
-                            Chip(title: shortHour(h),
-                                 selected: s.manualWakeMinutes == h * 60) {
-                                store.data.muster.manualWakeMinutes = h * 60
-                                rescheduleNotifications()
-                            }
-                        }
-                    }
-                }
+                DatePicker("وقت الاستيقاظ", selection: Binding(
+                    get: {
+                        Calendar.current.date(
+                            bySettingHour: s.manualWakeMinutes / 60,
+                            minute: s.manualWakeMinutes % 60, second: 0,
+                            of: Date()) ?? Date()
+                    },
+                    set: { date in
+                        let comps = Calendar.current.dateComponents(
+                            [.hour, .minute], from: date)
+                        store.data.muster.manualWakeMinutes =
+                            (comps.hour ?? 13) * 60 + (comps.minute ?? 0)
+                        rescheduleNotifications()
+                    }), displayedComponents: [.hourAndMinute])
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
                 wakeFeedback
                 Button {
                     store.data.muster.wakeManual = false
@@ -578,15 +611,6 @@ struct MusterView: View {
                         store.data.muster.bufferMinutes = max(0, $0)
                         rescheduleNotifications()
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("وجهة الخرائط").font(.caption).foregroundStyle(DS.muted)
-                        TextField("اسم الوجهة", text: Binding(
-                            get: { store.data.muster.destinationQuery },
-                            set: { store.data.muster.destinationQuery = $0 }))
-                            .foregroundStyle(DS.beige).padding(12)
-                            .background(RoundedRectangle(cornerRadius: 14)
-                                .fill(DS.surface2))
-                    }
                     Button("استعادة الافتراضي (ساعتين و20 + احتياط 30)") {
                         store.data.muster.travelMinutes = 140
                         store.data.muster.bufferMinutes = 30
@@ -631,12 +655,14 @@ struct MusterView: View {
                 Image(systemName: "minus.circle.fill").font(.title2)
                     .foregroundStyle(DS.muted)
             }
+            .accessibilityLabel("إنقاص \(title)")
             Text("\(value) د").monospacedDigit().foregroundStyle(DS.beige)
                 .frame(width: 64)
             Button { set(value + step); Haptics.tap() } label: {
                 Image(systemName: "plus.circle.fill").font(.title2)
                     .foregroundStyle(DS.gold)
             }
+            .accessibilityLabel("زيادة \(title)")
         }
     }
 

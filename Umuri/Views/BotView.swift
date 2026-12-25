@@ -31,12 +31,14 @@ struct BotView: View {
                                     Image(systemName: "arrow.clockwise")
                                         .foregroundStyle(DS.gold)
                                 }
+                                .accessibilityLabel("تحديث الداشبورد")
                                 Button {
                                     openInSafari()
                                 } label: {
                                     Image(systemName: "safari")
                                         .foregroundStyle(DS.gold)
                                 }
+                                .accessibilityLabel("فتح في Safari")
                                 Button {
                                     fullscreen.toggle()
                                 } label: {
@@ -45,6 +47,8 @@ struct BotView: View {
                                           : "arrow.up.left.and.arrow.down.right")
                                         .foregroundStyle(DS.gold)
                                 }
+                                .accessibilityLabel(fullscreen
+                                    ? "إنهاء ملء الشاشة" : "ملء الشاشة")
                                 Button("الإعدادات") { configured = false }
                                     .font(.subheadline).foregroundStyle(DS.gold)
                             }
@@ -169,7 +173,7 @@ struct BotWebView: UIViewRepresentable {
     @Binding var progress: Double
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(status: $status, progress: $progress)
+        Coordinator(status: $status, progress: $progress, address: address)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -191,6 +195,7 @@ struct BotWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.savedHost = Coordinator.host(of: address)
         if context.coordinator.lastReload != reloadToken {
             context.coordinator.lastReload = reloadToken
             load(webView)
@@ -214,11 +219,22 @@ struct BotWebView: UIViewRepresentable {
         @Binding var status: String
         @Binding var progress: Double
         var lastReload = -1
+        var savedHost: String
         private var progressObservation: NSKeyValueObservation?
 
-        init(status: Binding<String>, progress: Binding<Double>) {
+        init(status: Binding<String>, progress: Binding<Double>,
+             address: String) {
             _status = status
             _progress = progress
+            savedHost = Coordinator.host(of: address)
+        }
+
+        static func host(of address: String) -> String {
+            var raw = address.trimmingCharacters(in: .whitespaces)
+            if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
+                raw = "http://" + raw
+            }
+            return URL(string: raw)?.host?.lowercased() ?? ""
         }
 
         func observeProgress(of webView: WKWebView) {
@@ -248,6 +264,16 @@ struct BotWebView: UIViewRepresentable {
             if challenge.previousFailureCount > 0 {
                 DispatchQueue.main.async {
                     self.status = "خطأ في اسم المستخدم أو كلمة المرور"
+                }
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            // Never send the password anywhere but the saved host.
+            guard !savedHost.isEmpty,
+                  challenge.protectionSpace.host.lowercased() == savedHost
+            else {
+                DispatchQueue.main.async {
+                    self.status = "طلب دخول من مضيف غير المحفوظ، رفضناه"
                 }
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return

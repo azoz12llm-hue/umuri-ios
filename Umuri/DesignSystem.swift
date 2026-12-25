@@ -177,6 +177,7 @@ struct AmountField: View {
     let label: String
     @Binding var value: Double
     @State private var text: String = ""
+    @State private var invalid = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -190,6 +191,8 @@ struct AmountField: View {
                 .foregroundStyle(DS.beige)
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 14).fill(DS.surface2))
+                .overlay(RoundedRectangle(cornerRadius: 14)
+                    .stroke(invalid ? DS.red : Color.clear, lineWidth: 1.5))
                 .onAppear { text = value == 0 ? "" : trim(value) }
                 .onChange(of: text) { _, _ in commit() }
                 .onChange(of: value) { _, newValue in
@@ -199,16 +202,30 @@ struct AmountField: View {
                     }
                 }
                 .onSubmit { commit() }
+            if invalid {
+                Text("المبلغ غير مفهوم، ما غيّرنا القيمة. اكتبه مثل 1,250 أو ٥٠")
+                    .font(.caption).foregroundStyle(DS.red)
+            }
         }
     }
     private func trim(_ v: Double) -> String {
         v.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(v)) : String(v)
     }
     private func commit() {
-        let normalized = text
-            .replacingOccurrences(of: "٫", with: ".")
-            .replacingOccurrences(of: ",", with: ".")
-        value = Double(normalized) ?? 0
+        let clean = text.trimmingCharacters(in: .whitespaces)
+        if clean.isEmpty {
+            invalid = false
+            value = 0
+            return
+        }
+        // Arabic digits and thousands separators parse correctly; an
+        // unparseable amount is flagged, never silently turned into 0.
+        if let parsed = AmountParser.parse(clean) {
+            invalid = false
+            value = parsed
+        } else {
+            invalid = true
+        }
     }
 }
 

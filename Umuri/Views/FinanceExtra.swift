@@ -362,6 +362,7 @@ struct BillsSection: View {
     @EnvironmentObject var store: Store
     @State private var showAdd = false
     @State private var editing: RecurringBill? = nil
+    @State private var spending: RecurringBill? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -389,6 +390,9 @@ struct BillsSection: View {
         .sheet(item: $editing) { bill in
             financeSheetWrap(store: store) { BillEditView(bill: bill) }
         }
+        .sheet(item: $spending) { bill in
+            financeSheetWrap(store: store) { FundSpendView(fund: bill) }
+        }
     }
 
     private func billRow(_ bill: RecurringBill) -> some View {
@@ -406,6 +410,11 @@ struct BillsSection: View {
                     .monospacedDigit().foregroundStyle(DS.beige)
                 Text(bill.deductionMode == "auto" ? "خصم تلقائي" : "تنبيه وسداد")
                     .font(.caption2).foregroundStyle(DS.muted)
+            }
+            if bill.isSinkingFund && bill.savedSoFar > 0 {
+                Button("صرفت منها") { spending = bill }
+                    .font(.caption.weight(.bold)).foregroundStyle(DS.gold)
+                    .buttonStyle(.borderless)
             }
             Button { editing = bill } label: {
                 Image(systemName: "pencil").foregroundStyle(DS.gold)
@@ -431,6 +440,26 @@ struct BillsSection: View {
         if bill.pauseInVacation { parts.append("تتوقف بالإجازة") }
         if !bill.active { parts.append("موقوفة") }
         return parts.joined(separator: " · ")
+    }
+}
+
+struct FundSpendView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    let fund: RecurringBill
+    @State private var amount: Double = 0
+
+    var body: some View {
+        financeSheet(title: "صرف من \(fund.name)") {
+            Text("المجموع بالمخصص \(Money.fmt(fund.savedSoFar, hide: store.data.hideAmounts)). المبلغ ينخصم من رصيدك ومن المخصص.")
+                .font(.subheadline).foregroundStyle(DS.muted)
+            AmountField(label: "كم صرفت؟", value: $amount)
+            GoldButton(title: "تسجيل الصرف", icon: "checkmark") {
+                guard amount > 0 else { return }
+                store.spendFromFund(id: fund.id, amount: amount)
+                dismiss()
+            }
+        }
     }
 }
 

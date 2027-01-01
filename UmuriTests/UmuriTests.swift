@@ -108,6 +108,28 @@ final class FinanceEngineTests: XCTestCase {
         XCTAssertGreaterThan(data.spendTodayHeadline, 0)
     }
 
+    func testSpendTodayIsZeroInsideSafetyBuffer() {
+        var data = AppData()
+        data.balance = 500
+        data.buffer = 1000
+        data.weekendAllowanceRemaining = 300
+        data.defaultMonthlyWeekendBudget = 300
+        XCTAssertEqual(data.spendTodayHeadline, 0, accuracy: 0.001)
+    }
+
+    func testPaceShortfallOnlyWhenSpendingTooFast() {
+        var data = AppData()
+        data.setupDone = true
+        data.salaryDay = Calendar.current.component(
+            .day, from: Date().addingTimeInterval(10 * 86400))
+        data.balance = 100000
+        data.buffer = 0
+        data.transactions = [Txn(amount: -140, title: "t", source: "حر")]
+        XCTAssertNil(data.paceShortfall)
+        data.balance = 10
+        XCTAssertNotNil(data.paceShortfall)
+    }
+
     func testMonthSpendByCategory() {
         var data = AppData()
         data.transactions = [

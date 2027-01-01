@@ -771,6 +771,34 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Release this week's prep reservation without deducting anything
+    /// (no prep this week, or its costs were already logged). Undoable.
+    func skipPrep() {
+        guard !data.prepDoneThisWeek else { return }
+        if let id = record(amount: 0, title: "تحضير الأسبوع بدون خصم",
+                           category: "تحضير الكلية", source: "محجوز", mutate: { d in
+            d.currentWeekPrepCompleted = true
+            d.prepExcludedSunday = DateHelpers.nextSunday()
+        }) {
+            showToast("شلنا تحضير الأسبوع من المحجوز", undoTxnId: id)
+        }
+    }
+
+    /// Spend money out of a sinking fund: lowers the bank balance and the
+    /// earmarked amount together. Undo reverses both.
+    func spendFromFund(id: String, amount: Double) {
+        guard amount > 0,
+              let bill = data.bills.first(where: { $0.id == id }),
+              bill.isSinkingFund else { return }
+        record(amount: -amount, title: "صرف من \(bill.name)",
+               category: "مخصصات", source: "محجوز") { d in
+            d.balance -= amount
+            if let i = d.bills.firstIndex(where: { $0.id == id }) {
+                d.bills[i].savedSoFar = max(d.bills[i].savedSoFar - amount, 0)
+            }
+        }
+    }
+
     /// Auto-mode bills whose due date has arrived: deduct, log, roll.
     /// Runs on launch/foreground; each occurrence is rolled forward so it
     /// can never be charged twice. Missed periods are caught up (capped).
@@ -837,7 +865,7 @@ final class Store: ObservableObject {
         let passedCategory = value("category") ?? "عام"
         let category = (passedCategory == "عام" || passedCategory == "weekend")
             ? CategoryClassifier.guess(from: note) : passedCategory
-        record(amount: -amount, title: note, category: category,
+        let recorded = record(amount: -amount, title: note, category: category,
                source: "رابط", fingerprint: "deeplink-\(fingerprint)") { d in
             d.balance -= amount
             if d.weekendConfigured {
@@ -847,6 +875,8 @@ final class Store: ObservableObject {
             d.lastDeepLink = fingerprint
             d.lastDeepLinkAt = Date()
         }
+        // record() already explained why when saving is blocked.
+        guard recorded != nil else { return }
         Haptics.success()
         showToast("سجلنا مصروف \(Money.fmt(amount)) · \(note)")
     }

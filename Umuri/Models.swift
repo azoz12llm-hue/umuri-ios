@@ -673,12 +673,7 @@ extension AppData {
     var estimatedDebtFreeDate: Date? {
         let remaining = totalActiveDebtRemaining
         if remaining <= 0.005 { return nil }
-        let since = Calendar.current.date(byAdding: .day, value: -90, to: Date()) ?? Date()
-        let recent = debts.filter { !$0.owedToMe }
-            .flatMap { $0.payments }
-            .filter { $0.date >= since }
-            .reduce(0) { $0 + $1.amount }
-        let monthly = recent / 3
+        let monthly = monthlyDebtPaymentPace
         if monthly <= 0 { return nil }
         let months = Int(ceil(remaining / monthly))
         return Calendar.current.date(byAdding: .month, value: months, to: Date())
@@ -738,8 +733,25 @@ extension AppData {
         let recent = debts.filter { !$0.owedToMe }
             .flatMap { $0.payments }
             .filter { $0.date >= since }
-            .reduce(0) { $0 + $1.amount }
-        return recent / 3
+        guard let first = recent.map({ $0.date }).min() else { return 0 }
+        // Divide by the history actually covered (1 to 3 months), so a
+        // short history is not shown three times too slow.
+        let months = min(max(Date().timeIntervalSince(first) / (86400 * 30), 1), 3)
+        return recent.reduce(0) { $0 + $1.amount } / months
+    }
+
+    /// How far below the safety buffer the last 14 days' spending pace
+    /// would leave you by salary day. Nil when on track.
+    var paceShortfall: Double? {
+        let since = Calendar.current.date(byAdding: .day, value: -14, to: Date()) ?? Date()
+        let spent = transactions
+            .filter { $0.amount < 0 && $0.date >= since
+                && ($0.source == "حر" || $0.source == "رابط") }
+            .reduce(0) { $0 - $1.amount }
+        let days = daysToSalary()
+        guard setupDone, spent > 0, days > 0 else { return nil }
+        let projected = netAfterReserved - spent / 14 * Double(days)
+        return projected < buffer ? buffer - projected : nil
     }
 
     var isSalaryDay: Bool { daysToSalary() == 0 }
@@ -779,8 +791,9 @@ extension AppData {
     /// weekend allowance when it is configured.
     var spendTodayHeadline: Double {
         if weekendConfigured {
-            return max(min(weekendDailyCap, dailyCap > 0 ? dailyCap
-                           : weekendDailyCap), 0)
+            // Both caps apply: inside the safety buffer dailyCap <= 0,
+            // so the headline must be zero, never the weekend cap.
+            return max(min(weekendDailyCap, dailyCap), 0)
         }
         return max(dailyCap, 0)
     }

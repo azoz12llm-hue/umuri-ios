@@ -27,15 +27,21 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     header
-                    if musterMode {
-                        musterCard
-                        financeCards
-                    } else {
-                        financeCards
-                        musterCard
-                    }
-                    if Calendar.current.component(.weekday, from: Date()) >= 5 {
+                    switch Calendar.current.component(.weekday, from: Date()) {
+                    case 5: // Thursday: what is due and what you have
                         thursdaySummary
+                        financeCards
+                        musterCard
+                    case 6: // Friday: get ready
+                        musterCard
+                        fridayChecklist
+                        financeCards
+                    case 7: // Saturday: departure first
+                        musterCard
+                        financeCards
+                    default:
+                        financeCards
+                        musterCard
                     }
                     quickActions
                     tasksSection
@@ -118,39 +124,7 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .heroCard()
             .accessibilityLabel("تقدر تصرف اليوم، اضغط للتفصيل")
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("متاح للصرف بأمان").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(data.safeAvailable, hide: data.hideAmounts))
-                        .font(.system(.title, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(DS.emerald)
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: data.safeAvailable)
-                    Text("سقفك اليومي \(Money.fmt(data.dailyCap, hide: data.hideAmounts)) · سقف الويكند \(Money.fmt(data.weekendDailyCap, hide: data.hideAmounts)) · \(data.riskLevel.title)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DS.riskColor(data.riskLevel))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card()
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("محجوز تلقائياً").font(.caption).foregroundStyle(DS.muted)
-                    Text(Money.fmt(data.totalReserved, hide: data.hideAmounts))
-                        .font(.system(.title, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(DS.amber)
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: data.totalReserved)
-                    Text(data.daysToSalary() == 0
-                         ? "اليوم يوم الراتب"
-                         : "باقي على راتب يوم \(data.salaryDay) \(data.daysToSalary()) يوم · تحضيرات \(data.upcomingPrepCount)")
-                        .font(.caption)
-                        .foregroundStyle(DS.muted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card()
-            }
+            MineAndOwedCard(data: data, onDetail: { detail = $0 })
             if data.vacationMode {
                 Label("وضع الإجازة مفعّل، حجز بنود الكلية متوقف",
                       systemImage: "sun.max.fill")
@@ -165,6 +139,30 @@ struct HomeView: View {
                            message: "حط أرقامك أو استوردها JSON، وتنحسب مظاريفك تلقائياً.")
             }
         }
+    }
+
+    private var fridayChecklist: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "جهّز الليلة")
+            ForEach(data.muster.checklist) { item in
+                Button {
+                    Haptics.tap()
+                    if let i = store.data.muster.checklist.firstIndex(where: { $0.id == item.id }) {
+                        store.data.muster.checklist[i].done.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(item.done ? DS.emerald : DS.muted)
+                        Text(item.title).foregroundStyle(DS.beige)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .card(padding: 14)
     }
 
     private var musterCard: some View {
@@ -221,10 +219,6 @@ struct HomeView: View {
                           value: Money.fmt(data.safeAvailable,
                                            hide: data.hideAmounts),
                           color: DS.emerald)
-                StatBlock(label: "تقدر تصرف اليوم",
-                          value: Money.fmt(data.spendTodayHeadline,
-                                           hide: data.hideAmounts),
-                          color: DS.gold)
                 StatBlock(label: "انطلاقك السبت",
                           value: TimeFmt.twelve(departureMinutes))
             }

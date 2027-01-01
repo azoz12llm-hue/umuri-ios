@@ -157,14 +157,13 @@ struct WhatIfView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("جرّب المبلغ وشوف أثره قبل ما تصرف، بدون ما يمس بياناتك.")
                     .font(.subheadline).foregroundStyle(DS.muted)
-                AmountField(label: "المبلغ اللي تفكر فيه", value: $amount)
-                Slider(value: $amount,
-                       in: 0...SliderRange.upperBound(value: amount,
-                                                      max: max(data.balance, 500)),
-                       step: SliderRange.safeStep(
-                           rangeUpper: SliderRange.upperBound(
-                               value: amount, max: max(data.balance, 500)),
-                           preferred: 5))
+                AmountField(label: "المبلغ اللي تفكر فيه", value: $amount, allowNegative: false)
+                let upper = SliderRange.upperBound(value: amount, max: max(data.balance, 500))
+                Slider(value: Binding(
+                    get: { SliderRange.clamp(amount, max: upper) },
+                    set: { amount = SliderRange.clamp($0, max: upper) }),
+                       in: 0...upper,
+                       step: SliderRange.safeStep(rangeUpper: upper, preferred: 5))
                     .tint(DS.gold)
 
                 compareRow(title: "المتاح للويكند واليوميات",
@@ -249,6 +248,7 @@ struct SMSPasteView: View {
     @State private var text = ""
     @State private var result: SMSResult? = nil
     @State private var failed = false
+    @State private var syncBankBalance = true
 
     var body: some View {
         sheetScreen(title: "لصق رسالة البنك") {
@@ -303,20 +303,52 @@ struct SMSPasteView: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline).foregroundStyle(DS.amber)
                     } else {
+                        if let bankBal = r.remainingBalance {
+                            let projected = store.data.balance + (r.isIncome ? r.amount : -r.amount)
+                            if abs(bankBal - projected) > 1.0 {
+                                Toggle("طابق رصيد الحساب مع رصيد البنك (\(Money.fmt(bankBal)))",
+                                       isOn: $syncBankBalance)
+                                    .tint(DS.gold)
+                                    .font(.subheadline)
+                                    .foregroundStyle(DS.beige)
+                            } else {
+                                Label("رصيد البنك بالرسالة \(Money.fmt(bankBal)) مطابق",
+                                      systemImage: "checkmark.circle.fill")
+                                    .font(.caption).foregroundStyle(DS.emerald)
+                            }
+                        }
                         GoldButton(title: r.isIncome ? "تسجيل الإيداع"
                                                      : "خصم وتسجيل",
                                    icon: "checkmark") {
+                            let txnId: UUID?
                             if r.isIncome {
-                                store.addIncome(amount: r.amount,
-                                                title: r.merchant,
-                                                category: "دخل",
-                                                fingerprint: r.fingerprint)
+                                txnId = store.record(amount: r.amount,
+                                                     title: r.merchant,
+                                                     category: "دخل",
+                                                     source: "حر",
+                                                     fingerprint: r.fingerprint) { d in
+                                    d.balance += r.amount
+                                }
                             } else {
-                                store.addExpense(
+                                txnId = store.addExpense(
                                     amount: r.amount, title: r.merchant,
                                     category: CategoryClassifier
                                         .guess(from: r.merchant),
                                     fingerprint: r.fingerprint)
+                            }
+                            if let bankBal = r.remainingBalance,
+                               syncBankBalance,
+                               abs(bankBal - store.data.balance) > 1.0 {
+                                let diff = bankBal - store.data.balance
+                                store.record(amount: diff,
+                                             title: "مطابقة رصيد رسالة البنك",
+                                             category: "تسوية", source: "تعديل") { d in
+                                    d.balance = bankBal
+                                }
+                            }
+                            if let txnId {
+                                store.showToast("سجلنا \(Money.fmt(r.amount)) · \(r.merchant)",
+                                                undoTxnId: txnId)
                             }
                             Haptics.success()
                             dismiss()
@@ -450,8 +482,7 @@ struct DebtsSection: View {
                 Text("\(Int(data.debtFreedomProgress * 100))٪")
                     .font(.headline).monospacedDigit().foregroundStyle(DS.gold)
             }
-            ProgressView(value: data.debtFreedomProgress)
-                .tint(DS.emerald)
+            TacticalProgressBar(value: data.debtFreedomProgress, tint: DS.emerald, height: 9)
             HStack(spacing: 12) {
                 StatBlock(label: "المتبقي عليك",
                           value: Money.fmt(data.totalActiveDebtRemaining,
@@ -546,8 +577,10 @@ struct DebtRow: View {
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(debt.isCompleted ? DS.emerald : DS.beige)
             }
-            ProgressView(value: debt.progress)
-                .tint(debt.isCompleted ? DS.emerald : DS.gold)
+            TacticalProgressBar(
+                value: debt.progress,
+                tint: debt.isCompleted ? DS.emerald : DS.gold,
+                height: 7)
             HStack {
                 Text("سددت \(Money.fmt(debt.paid, hide: hide)) من \(Money.fmt(debt.total, hide: hide))")
                 if let priority = debt.priority, !debt.isCompleted {

@@ -4,55 +4,111 @@ import UniformTypeIdentifiers
 struct MoreView: View {
     @EnvironmentObject var store: Store
 
+    private var carAlertText: String? {
+        let car = store.data.car
+        guard car.enabled else { return nil }
+        if let km = car.kmUntilOilChange, km <= 500 {
+            return km <= 0 ? "الزيت مستحق" : "باقي \(km) كم"
+        }
+        let expiries = [car.insuranceExpiry, car.inspectionExpiry, car.registrationExpiry]
+        if let soon = expiries.compactMap({ CarProfile.daysUntil($0) }).min(), soon <= 30 {
+            return soon <= 0 ? "وثيقة منتهية" : "تجديد خلال \(soon) يوم"
+        }
+        return nil
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    NavigationLink {
-                        CalendarView().environmentObject(store)
-                    } label: { row("تقويمي الموحّد", "calendar", "راتب وأقساط وتحضير ومواعيدك") }
-                    NavigationLink {
-                        GoalsView().environmentObject(store)
-                    } label: { row("أهداف الادخار", "target", "أهدافك وتقدمك فيها") }
-                    NavigationLink {
-                        WishlistView().environmentObject(store)
-                    } label: { row("مشتريات مؤجلة", "bag.fill", "أشياء تنتظر وضعك يسمح") }
-                    NavigationLink {
-                        TasksNotesView().environmentObject(store)
-                    } label: { row("مهامي وملاحظاتي", "checklist",
-                                    "كل مهامك وملاحظاتك، ما تختفي بعد يومها") }
-                    NavigationLink {
-                        BillsListView().environmentObject(store)
-                    } label: { row("الفواتير والاشتراكات الدورية",
-                                    "repeat.circle.fill",
-                                    "باقة النت والحلاقة وكل متكرراتك بمكان واحد") }
-                }
-                .listRowBackground(DS.surface)
-
-                Section {
-                    NavigationLink {
-                        SettingsView().environmentObject(store)
-                    } label: { row("الإعدادات والنسخ الاحتياطي", "gearshape.fill",
-                                    "راتب وطريق وتصدير واستيراد") }
-                    NavigationLink {
-                        UpdateCheckView().environmentObject(store)
-                    } label: { row("التحديثات", "arrow.down.circle.fill",
-                                    "شيّك على نسخة جديدة") }
-                }
-                .listRowBackground(DS.surface)
-
-                Section {
-                    HStack {
-                        Text("أموري").foregroundStyle(DS.beige)
-                        Spacer()
-                        Text("إصدار \(appVersion) (\(buildNumber))")
-                            .font(.caption).monospacedDigit().foregroundStyle(DS.muted)
+            ScrollView {
+                VStack(spacing: 16) {
+                    VStack(spacing: 0) {
+                        NavigationLink {
+                            CalendarView().environmentObject(store)
+                        } label: {
+                            moreRow("تقويمي الموحّد", "calendar",
+                                    "راتب وأقساط وتحضير ومواعيدك")
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(DS.line)
+                        NavigationLink {
+                            TasksNotesView().environmentObject(store)
+                        } label: {
+                            moreRow("مهامي وملاحظاتي", "checklist",
+                                    "كل مهامك وملاحظاتك، ما تختفي بعد يومها")
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(DS.line)
+                        NavigationLink {
+                            CarTrackerView().environmentObject(store)
+                        } label: {
+                            moreRow("متابعة السيارة", "car.fill",
+                                    "الزيت، التأمين، الفحص، والبنزين",
+                                    badge: carAlertText)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .card(padding: 14)
+
+                    VStack(spacing: 0) {
+                        NavigationLink {
+                            MonthlyReportView().environmentObject(store)
+                        } label: {
+                            moreRow("التقرير الشهري", "doc.text.magnifyingglass",
+                                    "ملخص دخلك وصرفك وديونك مع المشاركة")
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(DS.line)
+                        NavigationLink {
+                            GoalsView().environmentObject(store)
+                        } label: {
+                            moreRow("أهداف الادخار", "target",
+                                    "أهدافك وتقدمك فيها")
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(DS.line)
+                        NavigationLink {
+                            WishlistView().environmentObject(store)
+                        } label: {
+                            moreRow("مشتريات مؤجلة", "bag.fill",
+                                    "أشياء تنتظر وضعك يسمح")
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(DS.line)
+                        NavigationLink {
+                            BillsListView().environmentObject(store)
+                        } label: {
+                            moreRow("الفواتير والاشتراكات الدورية",
+                                    "repeat.circle.fill",
+                                    "باقة النت والحلاقة وكل متكرراتك بمكان واحد")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .card(padding: 14)
+
+                    VStack(spacing: 0) {
+                        NavigationLink {
+                            SettingsView().environmentObject(store)
+                        } label: {
+                            moreRow("الإعدادات والنسخ الاحتياطي", "gearshape.fill",
+                                    "راتب وطريق وخرائط وتصدير واستيراد")
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(DS.line)
+                        HStack {
+                            Image(systemName: "shield.lefthalf.filled")
+                                .foregroundStyle(DS.gold)
+                                .frame(width: 30)
+                            Text("أموري").foregroundStyle(DS.beige)
+                            Spacer()
+                            Text("إصدار \(appVersion) (بناء \(buildNumber))")
+                                .font(.caption).monospacedDigit().foregroundStyle(DS.muted)
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .card(padding: 14)
                 }
-                .listRowBackground(DS.surface)
+                .padding(16)
             }
-            .scrollContentBackground(.hidden)
-            .listRowSeparatorTint(DS.line)
             .screenBG()
             .navigationTitle("المزيد")
             .navigationBarTitleDisplayMode(.inline)
@@ -60,21 +116,38 @@ struct MoreView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0"
     }
     private var buildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "13"
     }
 
-    private func row(_ title: String, _ icon: String, _ subtitle: String) -> some View {
+    private func moreRow(_ title: String, _ icon: String, _ subtitle: String,
+                         badge: String? = nil) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).foregroundStyle(DS.gold).frame(width: 30)
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.gold)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 9).fill(DS.gold.opacity(0.12)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(DS.beige)
                 Text(subtitle).font(.caption).foregroundStyle(DS.muted)
             }
+            Spacer()
+            if let badge {
+                Text(badge)
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(DS.amber.opacity(0.2)))
+                    .foregroundStyle(DS.amber)
+            }
+            Image(systemName: "chevron.left")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(DS.muted)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 }
 
@@ -85,8 +158,16 @@ struct CalendarView: View {
     @State private var newTitle = ""
     @State private var newDate = Date()
 
-    private var items: [(Date, String, String)] {
-        var out: [(Date, String, String)] = []
+    private struct Entry: Identifiable {
+        let id = UUID()
+        let date: Date
+        let title: String
+        let icon: String
+        let customEventId: UUID?
+    }
+
+    private var items: [Entry] {
+        var out: [Entry] = []
         let cal = Calendar.current
         let now = Date()
         let horizon = cal.date(byAdding: .day, value: 45, to: now) ?? now
@@ -94,72 +175,82 @@ struct CalendarView: View {
         // Salary days
         var salary = store.data.nextSalaryDate()
         while salary <= horizon {
-            out.append((salary, "نزول الراتب", "banknote.fill"))
+            out.append(Entry(date: salary, title: "نزول الراتب",
+                             icon: "banknote.fill", customEventId: nil))
             salary = cal.date(byAdding: .month, value: 1, to: salary) ?? horizon
         }
         // Saturday musters
         var muster = TimeFmt.nextSaturday(minutes: store.data.muster.startMinutes)
         while muster <= horizon {
-            out.append((muster, "تحضير \(TimeFmt.hm(store.data.muster.startMinutes))",
-                        "shield.lefthalf.filled"))
+            out.append(Entry(date: muster,
+                             title: "تحضير \(TimeFmt.hm(store.data.muster.startMinutes))",
+                             icon: "shield.lefthalf.filled", customEventId: nil))
             muster = cal.date(byAdding: .day, value: 7, to: muster) ?? horizon
         }
-        // Installments + subscriptions by day-of-month
+        // Installments + subscriptions using full day-of-month support (1..31)
         for debt in store.data.debts where !debt.isCompleted && debt.installment > 0 {
-            if let d = nextDayOfMonth(debt.dueDay) {
-                out.append((d, "قسط \(debt.name) · \(Money.fmt(debt.installment))",
-                            "creditcard.fill"))
-            }
+            let d = debt.dueDate ?? DateHelpers.nextDate(dayOfMonth: debt.dueDay)
+            out.append(Entry(date: d,
+                             title: "قسط \(debt.name) · \(Money.fmt(debt.installment))",
+                             icon: "creditcard.fill", customEventId: nil))
         }
         for sub in store.data.subscriptions {
-            if let d = nextDayOfMonth(sub.renewalDay) {
-                out.append((d, "تجديد \(sub.name) · \(Money.fmt(sub.amount))",
-                            "repeat.circle.fill"))
+            let d = DateHelpers.nextDate(dayOfMonth: sub.renewalDay)
+            out.append(Entry(date: d,
+                             title: "تجديد \(sub.name) · \(Money.fmt(sub.amount))",
+                             icon: "repeat.circle.fill", customEventId: nil))
+        }
+        // All occurrences of recurring bills within the 45-day horizon
+        for bill in store.data.bills where bill.active && !bill.isSinkingFund {
+            for occ in store.data.billOccurrences(bill, until: horizon) {
+                out.append(Entry(date: occ,
+                                 title: "\(bill.name) · \(Money.fmt(bill.amount))",
+                                 icon: "doc.text.fill", customEventId: nil))
             }
         }
-        for bill in store.data.bills where bill.active {
-            out.append((bill.effectiveNextDue,
-                        "\(bill.name) · \(Money.fmt(bill.amount))",
-                        "doc.text.fill"))
-        }
         for r in store.data.reservations where !r.spent {
-            if let d = r.date { out.append((d, r.title, "lock.fill")) }
+            if let d = r.date {
+                out.append(Entry(date: d, title: r.title,
+                                 icon: "lock.fill", customEventId: nil))
+            }
         }
         for e in store.data.events where e.date >= cal.startOfDay(for: now) {
-            out.append((e.date, e.title, "star.fill"))
+            out.append(Entry(date: e.date, title: e.title,
+                             icon: "star.fill", customEventId: e.id))
         }
-        return out.filter { $0.0 <= horizon }.sorted { $0.0 < $1.0 }
-    }
-
-    private func nextDayOfMonth(_ day: Int) -> Date? {
-        let cal = Calendar.current
-        var comps = cal.dateComponents([.year, .month], from: Date())
-        comps.day = min(max(day, 1), 28)
-        guard let thisMonth = cal.date(from: comps) else { return nil }
-        if thisMonth >= cal.startOfDay(for: Date()) { return thisMonth }
-        return cal.date(byAdding: .month, value: 1, to: thisMonth)
+        return out.filter { $0.date <= horizon }.sorted { $0.date < $1.date }
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 VStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { pair in
+                    ForEach(items) { entry in
                         HStack(spacing: 12) {
-                            Image(systemName: pair.element.2)
+                            Image(systemName: entry.icon)
                                 .foregroundStyle(DS.gold).frame(width: 28)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(pair.element.1).foregroundStyle(DS.beige)
-                                Text(pair.element.0.formatted(
+                                Text(entry.title).foregroundStyle(DS.beige)
+                                Text(entry.date.formatted(
                                     .dateTime.weekday(.wide).day().month(.wide)))
                                     .font(.caption).foregroundStyle(DS.muted)
                             }
                             Spacer()
-                            Text(TimeFmt.countdown(to: pair.element.0))
+                            Text(TimeFmt.countdown(to: entry.date))
                                 .font(.caption).foregroundStyle(DS.muted)
+                            if let eventId = entry.customEventId {
+                                Button(role: .destructive) {
+                                    store.data.events.removeAll { $0.id == eventId }
+                                } label: {
+                                    Image(systemName: "trash").font(.caption)
+                                }
+                                .accessibilityLabel("حذف الموعد")
+                            }
                         }
                         .padding(.vertical, 10)
-                        Divider().overlay(DS.line)
+                        if entry.id != items.last?.id {
+                            Divider().overlay(DS.line)
+                        }
                     }
                 }
                 .card(padding: 14)
@@ -169,7 +260,7 @@ struct CalendarView: View {
                     TextField("عنوان الموعد", text: $newTitle)
                         .foregroundStyle(DS.beige).padding(12)
                         .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
-                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 0.85))
                     DatePicker("التاريخ", selection: $newDate,
                                displayedComponents: [.date, .hourAndMinute])
                         .foregroundStyle(DS.beige)
@@ -178,6 +269,7 @@ struct CalendarView: View {
                         guard !clean.isEmpty else { return }
                         store.data.events.append(CalEvent(title: clean, date: newDate))
                         newTitle = ""
+                        Haptics.success()
                     }
                 }
                 .card()
@@ -197,6 +289,7 @@ struct GoalsView: View {
     @EnvironmentObject var store: Store
     @State private var name = ""
     @State private var target: Double = 0
+    @State private var reservedInBank = true
 
     var body: some View {
         ScrollView {
@@ -213,13 +306,21 @@ struct GoalsView: View {
                     TextField("اسم الهدف", text: $name)
                         .foregroundStyle(DS.beige).padding(12)
                         .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
-                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 0.85))
                     AmountField(label: "المبلغ المستهدف", value: $target)
+                    Toggle("محجوز داخل حسابك البنكي (لا يغيّر رصيد البنك)",
+                           isOn: $reservedInBank)
+                        .tint(DS.gold)
+                        .font(.subheadline)
+                        .foregroundStyle(DS.beige)
                     GoldButton(title: "أضف الهدف", icon: "plus") {
                         let clean = name.trimmingCharacters(in: .whitespaces)
                         guard !clean.isEmpty, target > 0 else { return }
-                        store.data.goals.append(SavingsGoal(name: clean, target: target))
+                        store.data.goals.append(
+                            SavingsGoal(name: clean, target: target,
+                                        isReservedInBank: reservedInBank))
                         name = ""; target = 0
+                        Haptics.success()
                     }
                 }
                 .card()
@@ -243,24 +344,24 @@ struct GoalCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(goal.name).font(.headline).foregroundStyle(DS.beige)
+                Text(goal.isReservedInBank ? "محجوز بالحساب" : "حساب خارجي")
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(
+                        (goal.isReservedInBank ? DS.amber : DS.emerald).opacity(0.16)))
+                    .foregroundStyle(goal.isReservedInBank ? DS.amber : DS.emerald)
                 Spacer()
                 Text("\(Int(goal.progress * 100))٪")
                     .font(.headline).monospacedDigit().foregroundStyle(DS.gold)
             }
-            ProgressView(value: goal.progress).tint(DS.gold)
+            TacticalProgressBar(value: goal.progress, tint: DS.gold, height: 8)
             Text("جمعت \(Money.fmt(goal.saved, hide: store.data.hideAmounts)) من \(Money.fmt(goal.target, hide: store.data.hideAmounts)) · باقي \(Money.fmt(max(goal.target - goal.saved, 0), hide: store.data.hideAmounts))")
                 .font(.caption).foregroundStyle(DS.muted)
             HStack(spacing: 10) {
                 AmountField(label: "إضافة للهدف", value: $addAmount)
                 Button("أضف") {
-                    guard addAmount > 0,
-                          let i = store.data.goals.firstIndex(where: { $0.id == goal.id })
-                    else { return }
-                    store.record(amount: -addAmount, title: "ادخار: \(goal.name)",
-                                 category: "ادخار", source: "حر") { d in
-                        d.balance -= addAmount
-                        d.goals[i].saved += addAmount
-                    }
+                    guard addAmount > 0 else { return }
+                    store.addGoalContribution(goalId: goal.id, amount: addAmount)
                     addAmount = 0
                     Haptics.success()
                 }
@@ -342,12 +443,12 @@ struct WishlistView: View {
                     TextField("وش تبي تشتري؟", text: $name)
                         .foregroundStyle(DS.beige).padding(12)
                         .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
-                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 0.85))
                     AmountField(label: "السعر", value: $price)
                     TextField("ملاحظة (اختياري)", text: $note)
                         .foregroundStyle(DS.beige).padding(12)
                         .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
-                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 0.85))
                     GoldButton(title: "احفظها", icon: "plus") {
                         let clean = name.trimmingCharacters(in: .whitespaces)
                         guard !clean.isEmpty, price > 0 else { return }
@@ -421,7 +522,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionTitle(title: "الشخصي")
+                    SectionTitle(title: "الشخصي والخرائط")
                     VStack(alignment: .leading, spacing: 6) {
                         Text("اسمك (يظهر بالتحية)").font(.caption)
                             .foregroundStyle(DS.muted)
@@ -442,11 +543,24 @@ struct SettingsView: View {
                             .background(RoundedRectangle(cornerRadius: DS.controlRadius)
                                 .fill(DS.surface2))
                     }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("تطبيق الخرائط المفضل").font(.caption)
+                            .foregroundStyle(DS.muted)
+                        TacticalSegmentedControl(selection: Binding(
+                            get: { store.data.muster.preferredMapsApp },
+                            set: { store.data.muster.preferredMapsApp = $0 }),
+                            options: [
+                                ("apple", "Apple Maps"),
+                                ("google", "Google Maps"),
+                                ("waze", "Waze")
+                            ])
+                    }
+                    AmountField(label: "سعر صرف الدولار (USD ⇄ SAR)", value: Binding(
+                        get: { store.data.usdToSarRate },
+                        set: { if $0 > 0 { store.data.usdToSarRate = $0 } }))
                 }
                 .card()
 
-                // All finance settings, budgets, spend-link key and
-                // backup/import live here — one settings place.
                 FinanceSettingsSection()
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -467,7 +581,7 @@ struct SettingsView: View {
                         Notifier.requestPermission()
                         Notifier.scheduleAll(data: store.data)
                         Haptics.success()
-                        store.showToast("فعّلنا التنبيهات: تحضير وفواتير وملخص خميس")
+                        store.showToast("فعّلنا التنبيهات: تحضير وفواتير وملخص خميس ووثائق السيارة")
                     } label: {
                         Label("تفعيل التنبيهات", systemImage: "bell.fill")
                             .font(.subheadline.weight(.semibold))
@@ -502,65 +616,6 @@ struct SettingsView: View {
             Button("إلغاء", role: .cancel) {}
         } message: {
             Text("بناخذ نسخة احتياطية تلقائية قبل التصفير تقدر تسترجعها من الإعدادات، وبعدها تنمسح البيانات الحالية.")
-        }
-    }
-}
-
-// MARK: - Update check
-
-struct UpdateCheckView: View {
-    @State private var status = "اضغط الزر للتحقق من نسخة جديدة على GitHub."
-    @State private var checking = false
-
-    private var buildNumber: Int {
-        Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1") ?? 1
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                EmptyState(icon: "arrow.down.circle",
-                           title: "تحديثات أموري",
-                           message: status)
-                GoldButton(title: checking ? "جاري التحقق..." : "تحقق من التحديثات",
-                           icon: "arrow.clockwise") {
-                    Task { await check() }
-                }
-                Text("النسخ الجديدة تنزل من صفحة Releases بمستودع التطبيق، وتثبتها فوق نسختك وبياناتك تبقى.")
-                    .font(.caption).foregroundStyle(DS.muted)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(16)
-        }
-        .screenBG()
-        .navigationTitle("التحديثات")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func check() async {
-        checking = true
-        defer { checking = false }
-        guard let url = URL(string:
-            "https://api.github.com/repos/azoz12llm-hue/umuri-ios/releases/latest")
-        else { return }
-        var request = URLRequest(url: url)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        do {
-            let (raw, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                status = "ما قدرنا نوصل للمستودع الحين، يمكنه خاص أو ما فيه نسخ منشورة بعد."
-                return
-            }
-            struct Release: Decodable { let tag_name: String }
-            let release = try JSONDecoder().decode(Release.self, from: raw)
-            let latestBuild = Int(release.tag_name.split(separator: ".").last ?? "0") ?? 0
-            if latestBuild > buildNumber {
-                status = "فيه نسخة جديدة \(release.tag_name)، نزّلها من Releases وثبّتها فوق نسختك."
-            } else {
-                status = "أنت على أحدث نسخة (\(release.tag_name))."
-            }
-        } catch {
-            status = "تعذر التحقق، تأكد من اتصالك وحاول مرة ثانية."
         }
     }
 }
@@ -651,11 +706,10 @@ struct TasksNotesView: View {
                 .card(padding: 14)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Picker("النوع", selection: $newIsNote) {
-                        Text("مهمة").tag(false)
-                        Text("ملاحظة").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    TacticalSegmentedControl(selection: $newIsNote, options: [
+                        (false, "مهمة"),
+                        (true, "ملاحظة")
+                    ])
                     TextField(newIsNote ? "اكتب ملاحظتك" : "اكتب مهمتك",
                               text: $newText)
                         .foregroundStyle(DS.beige).padding(12)

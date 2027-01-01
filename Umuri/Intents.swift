@@ -7,11 +7,15 @@ struct DailyCapIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let data = DataFile.load()
-        let cap = Money.fmt(data.dailyCap)
+        let headline = data.spendTodayHeadline
+        let cap = Money.fmt(headline)
         let safe = Money.fmt(data.safeAvailable)
         let reserved = Money.fmt(data.totalReserved)
         let days = data.daysToSalary()
-        return .result(dialog: "المتاح للصرف بأمان \(safe)، والمحجوز تلقائياً \(reserved)، وسقفك اليومي \(cap)، وباقي على الراتب \(days) يوم.")
+        if headline <= 0 {
+            return .result(dialog: "وصلت لرصيد الأمان، تقدر تصرف اليوم 0 ر.س. المحجوز تلقائياً \(reserved)، وباقي على الراتب \(days) يوم.")
+        }
+        return .result(dialog: "تقدر تصرف اليوم \(cap)، المتاح للصرف بأمان \(safe)، والمحجوز تلقائياً \(reserved)، وباقي على الراتب \(days) يوم.")
     }
 }
 
@@ -22,10 +26,11 @@ struct DepartureIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let data = DataFile.load()
         let s = data.muster
-        let departureMinutes = s.startMinutes - s.travelMinutes - s.bufferMinutes
+        let travel = s.effectiveTravelMinutes
+        let departureMinutes = s.startMinutes - travel - s.bufferMinutes
         let musterDate = TimeFmt.nextSaturday(minutes: s.startMinutes)
         let departure = musterDate.addingTimeInterval(
-            -Double(s.travelMinutes + s.bufferMinutes) * 60)
+            -Double(travel + s.bufferMinutes) * 60)
         let left = TimeFmt.countdown(to: departure)
         return .result(dialog: "انطلاقك السبت \(TimeFmt.twelve(departureMinutes))، باقي عليه \(left).")
     }
@@ -48,6 +53,9 @@ struct AddExpenseIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard amount.isFinite, amount > 0 else {
+            return .result(dialog: "اكتب مبلغاً أكبر من صفر لتسجيل المصروف.")
+        }
         guard let saved = IntentLedger.record(
             signed: -amount, title: note,
             category: CategoryClassifier.guess(from: note)) else {
@@ -69,20 +77,20 @@ struct RecordBankMessageIntent: AppIntent {
         guard let parsed = SMSParser.parse(message) else {
             return .result(dialog: "ما لقيت مبلغ في الرسالة، ما سجلت شي.")
         }
-        if DataFile.load().transactions.contains(where: {
-            $0.fingerprint == parsed.fingerprint
-        }) {
-            return .result(dialog: "هذي الرسالة مسجلة من قبل.")
-        }
-        guard IntentLedger.record(
+        let outcome = IntentLedger.recordIfNew(
             signed: parsed.isIncome ? parsed.amount : -parsed.amount,
             title: parsed.merchant,
             category: parsed.isIncome ? "دخل"
                 : CategoryClassifier.guess(from: parsed.merchant),
-            fingerprint: parsed.fingerprint) != nil else {
+            fingerprint: parsed.fingerprint)
+        switch outcome {
+        case .duplicate:
+            return .result(dialog: "هذي الرسالة مسجلة من قبل.")
+        case .corrupted:
             return .result(dialog: "\(IntentLedger.corruptedMessage)")
+        case .recorded:
+            return .result(dialog: "سجلت \(parsed.isIncome ? "إيداع" : "خصم") \(Money.fmt(parsed.amount)).")
         }
-        return .result(dialog: "سجلت \(parsed.isIncome ? "إيداع" : "خصم") \(Money.fmt(parsed.amount)).")
     }
 }
 
@@ -90,11 +98,44 @@ struct RecordBankMessageIntent: AppIntent {
 enum IntentLedger {
     static let corruptedMessage = "ملف بيانات أموري تالف والحفظ موقوف لحمايته. افتح التطبيق واسترجع نسخة احتياطية أولاً."
 
+    enum RecordOutcome {
+        case recorded(AppData)
+        case duplicate
+        case corrupted
+    }
+
+    static func recordIfNew(signed amount: Double, title: String, category: String,
+                            fingerprint: String = "") -> RecordOutcome {
+        let loaded: AppData
+        switch DataFile.loadOutcome() {
+        case .corrupted:
+            return .corrupted
+        case .fresh(let d), .loaded(let d):
+            loaded = d
+        }
+        if !fingerprint.isEmpty,
+           loaded.transactions.contains(where: { $0.fingerprint == fingerprint }) {
+            return .duplicate
+        }
+        var data = loaded
+        apply(signed: amount, title: title, category: category,
+              fingerprint: fingerprint, to: &data)
+        DataFile.saveAndWait(data)
+        return .recorded(data)
+    }
+
     static func record(signed amount: Double, title: String, category: String,
                        fingerprint: String = "") -> AppData? {
-        // Never write over a corrupted data file from a shortcut.
-        if case .corrupted = DataFile.loadOutcome() { return nil }
-        var data = DataFile.load()
+        switch recordIfNew(signed: amount, title: title, category: category,
+                           fingerprint: fingerprint) {
+        case .recorded(let data): return data
+        case .duplicate, .corrupted: return nil
+        }
+    }
+
+    private static func apply(signed amount: Double, title: String,
+                              category: String, fingerprint: String,
+                              to data: inout AppData) {
         let before = (try? JSONEncoder().encode(data.makeSnapshot()))?.base64EncodedString() ?? ""
         data.balance += amount
         if amount < 0 && data.weekendConfigured {
@@ -124,8 +165,6 @@ enum IntentLedger {
                 }
             }
         }
-        DataFile.saveAndWait(data)
-        return data
     }
 }
 

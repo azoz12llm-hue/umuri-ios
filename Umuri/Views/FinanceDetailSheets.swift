@@ -12,6 +12,7 @@ enum FinanceDetail: Identifiable {
     case prepReserved
     case billsReserved
     case sinkingReserved
+    case goalsReserved
     case manualReserved
     case dailyCap
     case weekendCap
@@ -33,6 +34,7 @@ enum FinanceDetail: Identifiable {
         case .prepReserved: return "prepReserved"
         case .billsReserved: return "billsReserved"
         case .sinkingReserved: return "sinkingReserved"
+        case .goalsReserved: return "goalsReserved"
         case .manualReserved: return "manualReserved"
         case .dailyCap: return "dailyCap"
         case .weekendCap: return "weekendCap"
@@ -56,6 +58,7 @@ enum FinanceDetail: Identifiable {
         case .prepReserved: return "تحضيرات الكلية"
         case .billsReserved: return "فواتير قبل الراتب"
         case .sinkingReserved: return "مخصصات ادخار"
+        case .goalsReserved: return "أهداف ادخار محجوزة"
         case .manualReserved: return "محجوزات يدوية"
         case .dailyCap: return "سقفك اليومي"
         case .weekendCap: return "سقف الويكند"
@@ -98,7 +101,6 @@ struct FinanceDetailView: View {
                             .foregroundStyle(DS.muted)
                     }
                     .accessibilityLabel("إغلاق")
-                    .accessibilityLabel("إغلاق")
                 }
             }
         }
@@ -118,6 +120,7 @@ struct FinanceDetailView: View {
         case .prepReserved: prepDetail
         case .billsReserved: billsDetail
         case .sinkingReserved: sinkingDetail
+        case .goalsReserved: goalsDetail
         case .manualReserved: manualDetail
         case .dailyCap: dailyCapDetail
         case .weekendCap: weekendCapDetail
@@ -323,6 +326,10 @@ struct FinanceDetailView: View {
                 row("فواتير قبل الراتب", data.billsReserved)
                 Divider().overlay(DS.line)
                 row("مخصصات ادخار", data.sinkingReserved)
+                if data.goalsReserved > 0 {
+                    Divider().overlay(DS.line)
+                    row("أهداف ادخار محجوزة", data.goalsReserved)
+                }
                 if data.manualReservationsTotal > 0 {
                     Divider().overlay(DS.line)
                     row("محجوزات يدوية", data.manualReservationsTotal)
@@ -475,6 +482,30 @@ struct FinanceDetailView: View {
                 }
                 .card(padding: 14)
                 note("المحجوز هو اللي جمعته فعلياً بكل مخصص، مو مبلغه الكامل.")
+            }
+        }
+    }
+
+    private var goalsDetail: some View {
+        let reservedGoals = data.goals.filter { $0.isReservedInBank && $0.saved > 0 }
+        return VStack(alignment: .leading, spacing: 16) {
+            hero("أهداف ادخار محجوزة بالحساب", money(data.goalsReserved), color: DS.amber)
+            if reservedGoals.isEmpty {
+                note("ما عندك أهداف ادخار محجوزة داخل الحساب.")
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(reservedGoals) { goal in
+                        row(goal.name, goal.saved,
+                            subtitle: goal.target > 0 ? "الهدف \(money(goal.target))" : nil)
+                        if goal.id != reservedGoals.last?.id {
+                            Divider().overlay(DS.line)
+                        }
+                    }
+                    Divider().overlay(DS.line)
+                    row("المجموع المحجوز", data.goalsReserved, bold: true)
+                }
+                .card(padding: 14)
+                note("هذي المبالغ معزولة داخل حسابك لأهدافك بدون ما تخصم من رصيد البنك.")
             }
         }
     }
@@ -657,6 +688,14 @@ struct FinanceDetailView: View {
         let categories = categoryBreakdown(txns)
         return VStack(alignment: .leading, spacing: 16) {
             hero("مصاريف هذا الشهر", money(data.monthExpenses), color: DS.orange)
+            VStack(spacing: 0) {
+                row("المصاريف الفعلية (مثل الرسم)", data.monthActualSpending, color: DS.orange)
+                Divider().overlay(DS.line)
+                row("سداد ديون وادخار", data.monthDebtAndSavingsOutflow, color: DS.gold)
+                Divider().overlay(DS.line)
+                row("الإجمالي الصادر", data.monthExpenses, bold: true)
+            }
+            .card(padding: 14)
             if !categories.isEmpty {
                 sectionTitle("حسب التصنيف")
                 VStack(spacing: 0) {

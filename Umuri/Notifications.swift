@@ -35,6 +35,7 @@ enum Notifier {
         scheduleMuster(settings: data.muster, prepMinutes: prep)
         scheduleBills(data: data)
         scheduleThursdaySummary(data: data)
+        scheduleCarReminders(data: data)
     }
 
     /// Sleep / wake / departure warnings for the next four Saturdays, so a
@@ -49,11 +50,12 @@ enum Notifier {
         ids += ["umuri.sleep", "umuri.wake", "umuri.depart"] // legacy ids
         center.removePendingNotificationRequests(withIdentifiers: ids)
 
+        let travel = settings.effectiveTravelMinutes
         let first = TimeFmt.nextSaturday(minutes: settings.startMinutes)
         for week in 0..<4 {
             let musterDate = first.addingTimeInterval(Double(week) * 7 * 86400)
             let departure = musterDate.addingTimeInterval(
-                -Double(settings.travelMinutes + settings.bufferMinutes) * 60)
+                -Double(travel + settings.bufferMinutes) * 60)
             let wake: Date
             if settings.wakeManual {
                 let cal = Calendar.current
@@ -75,7 +77,7 @@ enum Notifier {
                      body: "نام الحين عشان تصحى مرتاح قبل التحضير.")
             schedule(id: "umuri.wake.\(week)", date: wake,
                      title: "قومة وتجهيز",
-                     body: "ابدأ تجهيزك، انطلاقك \(TimeFmt.twelve(settings.startMinutes - settings.travelMinutes - settings.bufferMinutes)).")
+                     body: "ابدأ تجهيزك، انطلاقك \(TimeFmt.twelve(settings.startMinutes - travel - settings.bufferMinutes)).")
             schedule(id: "umuri.depart.\(week)",
                      date: departure.addingTimeInterval(-15 * 60),
                      title: "الانطلاق بعد ربع ساعة",
@@ -108,12 +110,42 @@ enum Notifier {
                                     of: tomorrow) ?? tomorrow
                     if fire > due.addingTimeInterval(12 * 3600) { continue }
                 }
-                let days = bill.daysUntilDue
-                let when = days < 0 ? "متأخرة \(abs(days)) يوم"
-                    : (days == 0 ? "تستحق اليوم" : "تستحق بعد \(days) يوم")
+                let daysAtFire = cal.dateComponents(
+                    [.day], from: cal.startOfDay(for: fire), to: due).day ?? 0
+                let when = daysAtFire < 0 ? "متأخرة \(abs(daysAtFire)) يوم"
+                    : (daysAtFire == 0 ? "تستحق اليوم" : "تستحق بعد \(daysAtFire) يوم")
                 schedule(id: "umuri.bill.\(bill.id)", date: fire,
                          title: "فاتورة \(bill.name)",
                          body: "\(Money.fmt(bill.amount)) · \(when).")
+            }
+        }
+    }
+
+    /// 14-day and 3-day reminders for car insurance, inspection, and registration.
+    static func scheduleCarReminders(data: AppData) {
+        let center = UNUserNotificationCenter.current()
+        let ids = [
+            "umuri.car.ins.14", "umuri.car.ins.3",
+            "umuri.car.insp.14", "umuri.car.insp.3",
+            "umuri.car.reg.14", "umuri.car.reg.3"
+        ]
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        guard data.car.enabled else { return }
+        let cal = Calendar.current
+        let items: [(String, String, Date?)] = [
+            ("ins", "تأمين السيارة", data.car.insuranceExpiry),
+            ("insp", "الفحص الدوري للسيارة", data.car.inspectionExpiry),
+            ("reg", "استمارة السيارة", data.car.registrationExpiry)
+        ]
+        for (key, label, expiry) in items {
+            guard let expiry else { continue }
+            for lead in [14, 3] {
+                guard let day = cal.date(byAdding: .day, value: -lead, to: expiry),
+                      let fire = cal.date(bySettingHour: 9, minute: 0, second: 0,
+                                          of: day) else { continue }
+                schedule(id: "umuri.car.\(key).\(lead)", date: fire,
+                         title: label,
+                         body: "ينتهي \(label) بعد \(lead) يوم.")
             }
         }
     }
@@ -139,7 +171,7 @@ enum Notifier {
                         "\($0.name) \(Money.fmt($0.amount))"
                       }.joined(separator: "، ")
                 let departure = data.muster.startMinutes
-                    - data.muster.travelMinutes - data.muster.bufferMinutes
+                    - data.muster.effectiveTravelMinutes - data.muster.bufferMinutes
                 let body = dueText
                     + ". متاح الويكند \(Money.fmt(data.safeAvailable))"
                     + " وسقف يومك \(Money.fmt(data.spendTodayHeadline))."

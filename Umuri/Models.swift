@@ -38,6 +38,10 @@ struct AppData: Codable {
     var spendLinkKeyEnabled: Bool = false
     var categoryBudgets: [CategoryBudget] = []
     var thursdaySummaryEnabled: Bool = true
+    // v2.0 — optional keys with defaults so v1.x saved data opens cleanly.
+    var car: CarProfile = CarProfile()
+    var lastReEntryDismissedDate: Date? = nil
+    var usdToSarRate: Double = 3.75
 
     enum CodingKeys: String, CodingKey {
         case balance, cashBalance, buffer, salaryAmount, salaryDay, hideAmounts
@@ -48,6 +52,7 @@ struct AppData: Codable {
         case lastPaydayAt, lastDeepLink, lastDeepLinkAt
         case displayName, spendLinkKeyEnabled, categoryBudgets
         case thursdaySummaryEnabled
+        case car, lastReEntryDismissedDate, usdToSarRate
     }
 }
 
@@ -89,6 +94,9 @@ extension AppData {
         spendLinkKeyEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .spendLinkKeyEnabled)) ?? false
         categoryBudgets = lossyArray(c, .categoryBudgets)
         thursdaySummaryEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .thursdaySummaryEnabled)) ?? true
+        car = (try? c.decodeIfPresent(CarProfile.self, forKey: .car)) ?? CarProfile()
+        lastReEntryDismissedDate = (try? c.decodeIfPresent(Date.self, forKey: .lastReEntryDismissedDate)) ?? nil
+        usdToSarRate = (try? c.decodeIfPresent(Double.self, forKey: .usdToSarRate)) ?? 3.75
     }
 
     func encode(to encoder: Encoder) throws {
@@ -126,6 +134,9 @@ extension AppData {
         try c.encode(spendLinkKeyEnabled, forKey: .spendLinkKeyEnabled)
         try c.encode(categoryBudgets, forKey: .categoryBudgets)
         try c.encode(thursdaySummaryEnabled, forKey: .thursdaySummaryEnabled)
+        try c.encode(car, forKey: .car)
+        try c.encodeIfPresent(lastReEntryDismissedDate, forKey: .lastReEntryDismissedDate)
+        try c.encode(usdToSarRate, forKey: .usdToSarRate)
     }
 }
 
@@ -251,7 +262,72 @@ struct SavingsGoal: Codable, Identifiable, Equatable {
     var name: String
     var target: Double
     var saved: Double = 0
+    /// True = money stays in the main bank account as an earmarked pocket;
+    /// False = transferred to an external savings account.
+    var isReservedInBank: Bool = true
     var progress: Double { target > 0 ? min(saved / target, 1) : 0 }
+}
+
+enum AppCategories {
+    static let all: [String] = [
+        "مقصف ومطاعم", "بنزين ومواصلات", "تسوق", "خدمات",
+        "فواتير", "صحة", "ديون وأقساط", "تحضير الكلية",
+        "محجوزات", "ادخار", "عام"
+    ]
+    static let quick: [String] = [
+        "مقصف ومطاعم", "بنزين ومواصلات", "تسوق", "خدمات", "صحة", "عام"
+    ]
+    static let editable: [String] = all + ["دخل", "راتب", "تسوية"]
+
+    static func icon(for category: String) -> String {
+        switch category {
+        case "مقصف ومطاعم": return "fork.knife"
+        case "بنزين ومواصلات": return "fuelpump.fill"
+        case "تسوق": return "bag.fill"
+        case "خدمات": return "wrench.and.screwdriver.fill"
+        case "فواتير": return "doc.text.fill"
+        case "صحة": return "cross.case.fill"
+        case "ديون وأقساط": return "creditcard.fill"
+        case "تحضير الكلية": return "shield.lefthalf.filled"
+        case "محجوزات": return "lock.fill"
+        case "ادخار": return "target"
+        case "دخل", "راتب": return "banknote.fill"
+        case "تسوية": return "arrow.left.arrow.right"
+        default: return "tag.fill"
+        }
+    }
+}
+
+struct CarProfile: Codable, Equatable {
+    var enabled: Bool = false
+    var name: String = "سيارتي"
+    var currentOdometer: Int = 0
+    var lastOilChangeKm: Int = 0
+    var oilIntervalKm: Int = 5000
+    var lastOilChangeDate: Date? = nil
+    var insuranceExpiry: Date? = nil
+    var inspectionExpiry: Date? = nil
+    var registrationExpiry: Date? = nil
+
+    var nextOilChangeKm: Int {
+        lastOilChangeKm > 0 ? lastOilChangeKm + max(oilIntervalKm, 1000) : 0
+    }
+    var kmUntilOilChange: Int? {
+        guard lastOilChangeKm > 0, currentOdometer > 0 else { return nil }
+        return nextOilChangeKm - currentOdometer
+    }
+    var oilProgress: Double {
+        guard lastOilChangeKm > 0, currentOdometer >= lastOilChangeKm else { return 0 }
+        let driven = Double(currentOdometer - lastOilChangeKm)
+        return min(max(driven / Double(max(oilIntervalKm, 1)), 0), 1)
+    }
+    static func daysUntil(_ date: Date?) -> Int? {
+        guard let date else { return nil }
+        let cal = Calendar.current
+        return cal.dateComponents([.day],
+                                  from: cal.startOfDay(for: Date()),
+                                  to: cal.startOfDay(for: date)).day
+    }
 }
 
 struct WishItem: Codable, Identifiable {
@@ -450,11 +526,17 @@ struct MusterSettings: Codable {
     var destinationQuery: String = ""
     var history: [MusterLog] = []
     var lastChecklistResetSaturday: Date? = nil
+    // v2.0 — preferred maps app + live Saturday traffic adjustment.
+    var preferredMapsApp: String = "apple"
+    var extraTrafficMinutes: Int = 0
+
+    var effectiveTravelMinutes: Int { max(travelMinutes + extraTrafficMinutes, 0) }
 
     enum CodingKeys: String, CodingKey {
         case startMinutes, endMinutes, travelMinutes, bufferMinutes
         case wakeManual, manualWakeMinutes, prepTasks, checklist
         case destinationQuery, history, lastChecklistResetSaturday
+        case preferredMapsApp, extraTrafficMinutes
     }
 
     init() {}
@@ -487,6 +569,10 @@ struct MusterSettings: Codable {
         lastChecklistResetSaturday =
             ((try? c.decodeIfPresent(Date.self,
                                      forKey: .lastChecklistResetSaturday)) ?? nil)
+        preferredMapsApp = ((try? c.decodeIfPresent(String.self, forKey: .preferredMapsApp)) ?? nil)
+            ?? fallback.preferredMapsApp
+        extraTrafficMinutes = ((try? c.decodeIfPresent(Int.self, forKey: .extraTrafficMinutes)) ?? nil)
+            ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -503,6 +589,8 @@ struct MusterSettings: Codable {
         try c.encode(history, forKey: .history)
         try c.encodeIfPresent(lastChecklistResetSaturday,
                               forKey: .lastChecklistResetSaturday)
+        try c.encode(preferredMapsApp, forKey: .preferredMapsApp)
+        try c.encode(extraTrafficMinutes, forKey: .extraTrafficMinutes)
     }
 }
 
@@ -550,14 +638,32 @@ extension AppData {
         return count
     }
 
+    /// Saturdays from today up to and including the next salary day.
+    /// Fixes the Saturday-salary edge case where a Saturday prep was missed.
+    func saturdaysUntilSalary(from now: Date = Date()) -> Int {
+        let cal = Calendar.current
+        var day = cal.startOfDay(for: now)
+        let end = cal.startOfDay(for: nextSalaryDate(from: now))
+        var count = 0
+        var guardSteps = 0
+        while day <= end && guardSteps < 70 {
+            if cal.component(.weekday, from: day) == 7 { count += 1 }
+            day = cal.date(byAdding: .day, value: 1, to: day) ?? day
+            guardSteps += 1
+        }
+        return count
+    }
+
     /// Remaining college preps before salary, excluding one already done.
     var upcomingPrepCount: Int {
         let cal = Calendar.current
-        var count = sundaysUntilSalary()
+        var count = saturdaysUntilSalary()
         if let excluded = prepExcludedSunday {
             let ex = cal.startOfDay(for: excluded)
-            if ex >= cal.startOfDay(for: Date())
-                && ex <= cal.startOfDay(for: nextSalaryDate()) {
+            let limit = cal.date(byAdding: .day, value: 1,
+                                 to: cal.startOfDay(for: nextSalaryDate()))
+                ?? cal.startOfDay(for: nextSalaryDate())
+            if ex >= cal.startOfDay(for: Date()) && ex <= limit {
                 count -= 1
             }
         } else if currentWeekPrepCompleted && count > 0 {
@@ -616,12 +722,15 @@ extension AppData {
             $0.active && $0.isSinkingFund && !(vacationMode && $0.pauseInVacation)
         }.reduce(0) { $0 + $1.savedSoFar }
     }
+    var goalsReserved: Double {
+        goals.filter { $0.isReservedInBank }.reduce(0) { $0 + $1.saved }
+    }
     var manualReservationsTotal: Double {
         reservations.filter { !$0.spent }.reduce(0) { $0 + $1.amount }
     }
     /// Total locked money. Manual reservations stay counted so old data is honoured.
     var totalReserved: Double {
-        prepReserved + billsReserved + sinkingReserved + manualReservationsTotal
+        prepReserved + billsReserved + sinkingReserved + goalsReserved + manualReservationsTotal
     }
     /// Back-compat name used across the app; now the engine total.
     var reservationsTotal: Double { totalReserved }
@@ -734,9 +843,12 @@ extension AppData {
             .flatMap { $0.payments }
             .filter { $0.date >= since }
         guard let first = recent.map({ $0.date }).min() else { return 0 }
+        let earliestDebt = debts.filter { !$0.owedToMe }.map { $0.createdAt }.min()
+        let anchor = min(first, max(since, earliestDebt ?? first))
         // Divide by the history actually covered (1 to 3 months), so a
-        // short history is not shown three times too slow.
-        let months = min(max(Date().timeIntervalSince(first) / (86400 * 30), 1), 3)
+        // short history is not shown three times too slow, while a long
+        // gap before one recent payment does not exaggerate the pace.
+        let months = min(max(Date().timeIntervalSince(anchor) / (86400 * 30), 1), 3)
         return recent.reduce(0) { $0 + $1.amount } / months
     }
 
@@ -746,7 +858,10 @@ extension AppData {
         let since = Calendar.current.date(byAdding: .day, value: -14, to: Date()) ?? Date()
         let spent = transactions
             .filter { $0.amount < 0 && $0.date >= since
-                && ($0.source == "حر" || $0.source == "رابط") }
+                && ($0.source == "حر" || $0.source == "رابط")
+                && $0.category != "ادخار"
+                && $0.category != "ديون وأقساط"
+                && $0.category != "تسوية" }
             .reduce(0) { $0 - $1.amount }
         let days = daysToSalary()
         guard setupDone, spent > 0, days > 0 else { return nil }
@@ -802,6 +917,85 @@ extension AppData {
         return transactions
             .filter { $0.amount > 0 && cal.isDate($0.date, equalTo: Date(), toGranularity: .month) }
             .reduce(0) { $0 + $1.amount }
+    }
+
+    /// True for real spending (excludes debts, savings transfers, and balance reconciliations).
+    func isActualSpending(_ txn: Txn) -> Bool {
+        txn.amount < 0
+            && txn.category != "ديون وأقساط"
+            && txn.category != "تسوية"
+            && txn.category != "ادخار"
+            && txn.source != "دين"
+            && txn.source != "تعديل"
+            && txn.source != "ادخار"
+    }
+
+    var monthActualSpending: Double {
+        let cal = Calendar.current
+        return transactions
+            .filter { isActualSpending($0)
+                && cal.isDate($0.date, equalTo: Date(), toGranularity: .month) }
+            .reduce(0) { $0 - $1.amount }
+    }
+
+    var monthDebtAndSavingsOutflow: Double {
+        let cal = Calendar.current
+        return transactions
+            .filter { $0.amount < 0 && !isActualSpending($0)
+                && $0.category != "تسوية" && $0.source != "تعديل"
+                && cal.isDate($0.date, equalTo: Date(), toGranularity: .month) }
+            .reduce(0) { $0 - $1.amount }
+    }
+
+    var monthFuelSpend: Double { monthSpend(category: "بنزين ومواصلات") }
+
+    func recentAutoPaidBills(days: Int = 6) -> [Txn] {
+        let since = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        return transactions
+            .filter { $0.source == "فاتورة" && $0.date >= since }
+            .sorted { $0.date > $1.date }
+    }
+
+    var showThursdayReEntry: Bool {
+        let cal = Calendar.current
+        guard setupDone, cal.component(.weekday, from: Date()) == 5 else { return false }
+        if let dismissed = lastReEntryDismissedDate {
+            return Date().timeIntervalSince(dismissed) > 3 * 86400
+        }
+        return true
+    }
+
+    struct MonthStats {
+        var income: Double
+        var actualSpending: Double
+        var debtPaid: Double
+        var savedAmount: Double
+        var topCategories: [(String, Double)]
+    }
+
+    func monthStats(for referenceDate: Date = Date()) -> MonthStats {
+        let cal = Calendar.current
+        let monthTxns = transactions.filter {
+            cal.isDate($0.date, equalTo: referenceDate, toGranularity: .month)
+        }
+        let income = monthTxns.filter { $0.amount > 0 && $0.source != "تعديل" }
+            .reduce(0) { $0 + $1.amount }
+        let actual = monthTxns.filter { isActualSpending($0) }
+            .reduce(0) { $0 - $1.amount }
+        let debtPaid = monthTxns
+            .filter { $0.amount < 0 && ($0.category == "ديون وأقساط" || $0.source == "دين") }
+            .reduce(0) { $0 - $1.amount }
+        let saved = monthTxns
+            .filter { $0.category == "ادخار" || $0.source == "ادخار" }
+            .reduce(0) { $0 + abs($1.amount) }
+        var dict: [String: Double] = [:]
+        for t in monthTxns where isActualSpending(t) {
+            dict[t.category, default: 0] += -t.amount
+        }
+        let top = dict.sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
+        return MonthStats(income: income, actualSpending: actual,
+                          debtPaid: debtPaid, savedAmount: saved,
+                          topCategories: top)
     }
     /// Projected balance on salary day at the recent spending pace.
     var forecastAtSalary: Double {
@@ -1204,6 +1398,23 @@ extension SavingsGoal {
         name = c.value(String.self, "name") ?? "هدف"
         target = c.value(Double.self, "target") ?? 0
         saved = c.value(Double.self, "saved") ?? 0
+        // Legacy goals already deducted from balance, so default to false when absent.
+        isReservedInBank = c.value(Bool.self, "isReservedInBank") ?? false
+    }
+}
+
+extension CarProfile {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyCodingKey.self)
+        enabled = c.value(Bool.self, "enabled") ?? false
+        name = c.value(String.self, "name") ?? "سيارتي"
+        currentOdometer = c.value(Int.self, "currentOdometer") ?? 0
+        lastOilChangeKm = c.value(Int.self, "lastOilChangeKm") ?? 0
+        oilIntervalKm = c.value(Int.self, "oilIntervalKm") ?? 5000
+        lastOilChangeDate = c.value(Date.self, "lastOilChangeDate")
+        insuranceExpiry = c.value(Date.self, "insuranceExpiry")
+        inspectionExpiry = c.value(Date.self, "inspectionExpiry")
+        registrationExpiry = c.value(Date.self, "registrationExpiry")
     }
 }
 

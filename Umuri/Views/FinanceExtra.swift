@@ -213,20 +213,22 @@ struct PaydayWizardView: View {
         let start = cal.startOfDay(for: Date())
         let end = cal.date(byAdding: .month, value: 1, to: start) ?? start
         var sundays = 0
-        var day = start
-        var steps = 0
-        while day <= end && steps < 40 {
-            if cal.component(.weekday, from: day) == 1 { sundays += 1 }
-            day = cal.date(byAdding: .day, value: 1, to: day) ?? day
-            steps += 1
+        if !data.vacationMode {
+            var day = start
+            var steps = 0
+            while day <= end && steps < 40 {
+                if cal.component(.weekday, from: day) == 7 { sundays += 1 }
+                day = cal.date(byAdding: .day, value: 1, to: day) ?? day
+                steps += 1
+            }
         }
         let billsTotal = data.bills
-            .filter { $0.active && !$0.isSinkingFund }
+            .filter { $0.active && !$0.isSinkingFund && !(data.vacationMode && $0.pauseInVacation) }
             .reduce(0) {
                 $0 + Double(data.billOccurrences($1, until: end).count)
                     * $1.amount
             }
-        return Double(sundays) * data.prepTemplateTotal + billsTotal
+        return Double(sundays) * (data.vacationMode ? 0 : data.prepTemplateTotal) + billsTotal
     }
     private var plannedOut: Double { debtPayment + investment }
     private var leftAfterPlan: Double {
@@ -314,7 +316,7 @@ struct PaydayWizardView: View {
                 Text(Money.fmt(value.wrappedValue, hide: data.hideAmounts))
                     .font(.headline).monospacedDigit().foregroundStyle(DS.gold)
             }
-            AmountField(label: "اكتب المبلغ", value: value)
+            AmountField(label: "اكتب المبلغ", value: value, maxValue: maxValue)
             HStack(spacing: 8) {
                 Chip(title: "-100") { adjust(value, by: -100, maxValue: maxValue) }
                 Chip(title: "+50") { adjust(value, by: 50, maxValue: maxValue) }
@@ -479,6 +481,13 @@ struct FundSpendView: View {
             Text("المجموع بالمخصص \(Money.fmt(fund.savedSoFar, hide: store.data.hideAmounts)). المبلغ ينخصم من رصيدك ومن المخصص.")
                 .font(.subheadline).foregroundStyle(DS.muted)
             AmountField(label: "كم صرفت؟", value: $amount)
+            if amount > fund.savedSoFar {
+                Label("المبلغ أكبر من المتاح بالمخصص (\(Money.fmt(fund.savedSoFar)))؛ الفرق بينخصم من رصيدك الحر.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DS.amber)
+                    .noticeCard(padding: 12)
+            }
             GoldButton(title: "تسجيل الصرف", icon: "checkmark") {
                 guard amount > 0 else { return }
                 store.spendFromFund(id: fund.id, amount: amount)

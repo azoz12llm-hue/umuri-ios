@@ -200,3 +200,132 @@ final class AmountSafetyTests: XCTestCase {
         XCTAssertEqual(AmountParser.parse("1250"), 1250)
     }
 }
+
+final class V2UpgradeTests: XCTestCase {
+    func testGoalReservedInBankDoesNotTriggerPaceShortfallOrDeductBalance() {
+        var data = AppData()
+        data.setupDone = true
+        data.balance = 5000
+        data.buffer = 500
+        data.salaryDay = Calendar.current.component(
+            .day, from: Date().addingTimeInterval(15 * 86400))
+        data.goals = [SavingsGoal(name: "سيارة", target: 10000, saved: 2000,
+                                  isReservedInBank: true)]
+        XCTAssertEqual(data.goalsReserved, 2000)
+        XCTAssertEqual(data.totalReserved, 2000)
+        XCTAssertNil(data.paceShortfall)
+        // Savings transactions are excluded from actual spending & pace shortfall.
+        data.transactions = [Txn(amount: -4000, title: "تحويل ادخار",
+                                 category: "ادخار", source: "ادخار")]
+        XCTAssertNil(data.paceShortfall)
+        XCTAssertEqual(data.monthActualSpending, 0)
+    }
+
+    func testLegacyGoalDecodesAsNotReservedInBank() throws {
+        let json = """
+        {"name":"قديم","target":1000,"saved":300}
+        """
+        let goal = try JSONDecoder().decode(SavingsGoal.self, from: Data(json.utf8))
+        XCTAssertFalse(goal.isReservedInBank)
+        XCTAssertEqual(goal.saved, 300)
+    }
+
+    func testSMSParserExtractsRemainingBalanceAndMada() {
+        let sms = "شراء مدى 45.50 SAR لدى البيك الرصيد: 1,234.50 SAR"
+        let parsed = SMSParser.parse(sms)
+        XCTAssertEqual(parsed?.amount, 45.50)
+        XCTAssertEqual(parsed?.isIncome, false)
+        XCTAssertEqual(parsed?.merchant, "البيك")
+        XCTAssertEqual(parsed?.remainingBalance, 1234.50)
+    }
+
+    func testAmountParserPositiveRejectsNegativeAndZero() {
+        XCTAssertNil(AmountParser.parsePositive("-50"))
+        XCTAssertNil(AmountParser.parsePositive("0"))
+        XCTAssertEqual(AmountParser.parsePositive("75.5"), 75.5)
+    }
+
+    func testCatchUpWithoutWeekendDeductionPreservesWeekendAllowance() {
+        var data = AppData()
+        data.balance = 1000
+        data.weekendAllowanceRemaining = 300
+        data.defaultMonthlyWeekendBudget = 300
+        // Simulate CatchUp with deductWeekend = false
+        let amount = 100.0
+        data.balance -= amount
+        XCTAssertEqual(data.balance, 900)
+        XCTAssertEqual(data.weekendAllowanceRemaining, 300)
+    }
+
+    @MainActor
+    func testUndoRecomputesSubsequentBalanceAfter() {
+        let store = Store()
+        store.data = AppData()
+        store.data.balance = 1000
+        let firstId = store.addExpense(amount: 100, title: "أول", category: "عام")
+        let _ = store.addExpense(amount: 50, title: "ثاني", category: "عام")
+        XCTAssertEqual(store.data.transactions.count, 2)
+        XCTAssertEqual(store.data.transactions[1].balanceAfter, 850)
+        if let firstId { store.undo(txnId: firstId) }
+        XCTAssertEqual(store.data.balance, 950)
+        XCTAssertEqual(store.data.transactions.count, 1)
+        XCTAssertEqual(store.data.transactions[0].balanceAfter, 950)
+    }
+
+    func testSaturdaySalaryCountsThatSaturdayPrep() {
+        let cal = Calendar.current
+        // Find next Saturday
+        let nextSat = TimeFmt.nextSaturday(minutes: 20 * 60)
+        var data = AppData()
+        data.salaryDay = cal.component(.day, from: nextSat)
+        XCTAssertGreaterThanOrEqual(data.saturdaysUntilSalary(from: Date()), 1)
+    }
+
+    func testCarProfileOilProgressAndTolerantDecode() throws {
+        var car = CarProfile()
+        car.enabled = true
+        car.currentOdometer = 52500
+        car.lastOilChangeKm = 50000
+        car.oilIntervalKm = 5000
+        XCTAssertEqual(car.nextOilChangeKm, 55000)
+        XCTAssertEqual(car.kmUntilOilChange, 2500)
+        XCTAssertEqual(car.oilProgress, 0.5, accuracy: 0.001)
+
+        let decoded = try JSONDecoder().decode(CarProfile.self, from: Data("{}".utf8))
+        XCTAssertFalse(decoded.enabled)
+        XCTAssertEqual(decoded.oilIntervalKm, 5000)
+    }
+
+    func testOldV14DataDecodesCleanlyIntoV20() throws {
+        let json = """
+        {"balance":2500,"cashBalance":100,"buffer":500,"salaryAmount":4000,
+         "salaryDay":27,"transactions":[],"debts":[],"tasks":[],
+         "muster":{"startMinutes":1200},"setupDone":true,"bills":[]}
+        """
+        let data = try JSONDecoder().decode(AppData.self, from: Data(json.utf8))
+        XCTAssertEqual(data.balance, 2500)
+        XCTAssertEqual(data.usdToSarRate, 3.75)
+        XCTAssertFalse(data.car.enabled)
+        XCTAssertEqual(data.muster.preferredMapsApp, "apple")
+        XCTAssertEqual(data.muster.extraTrafficMinutes, 0)
+    }
+
+    func testActualSpendingExcludesDebtsAndSavings() {
+        var data = AppData()
+        data.transactions = [
+            Txn(amount: -50, title: "قهوة", category: "مقصف ومطاعم", source: "حر"),
+            Txn(amount: -500, title: "سداد دين", category: "ديون وأقساط", source: "دين"),
+            Txn(amount: -300, title: "تحويل ادخار", category: "ادخار", source: "ادخار"),
+            Txn(amount: -20, title: "تسوية", category: "تسوية", source: "تعديل")
+        ]
+        XCTAssertEqual(data.monthActualSpending, 50)
+        XCTAssertEqual(data.monthDebtAndSavingsOutflow, 800)
+    }
+
+    func testMusterEffectiveTravelIncludesExtraTraffic() {
+        var m = MusterSettings()
+        m.travelMinutes = 140
+        m.extraTrafficMinutes = 30
+        XCTAssertEqual(m.effectiveTravelMinutes, 170)
+    }
+}

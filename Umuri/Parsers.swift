@@ -68,6 +68,11 @@ enum AmountParser {
               value <= 1e15 else { return nil }
         return sign * value
     }
+
+    static func parsePositive(_ raw: String) -> Double? {
+        guard let v = parse(raw), v > 0 else { return nil }
+        return v
+    }
 }
 
 // MARK: - Bank SMS parser
@@ -77,6 +82,7 @@ struct SMSResult {
     var merchant: String
     var fingerprint: String
     var isIncome: Bool = false
+    var remainingBalance: Double? = nil
 }
 
 enum SMSParser {
@@ -84,7 +90,7 @@ enum SMSParser {
         let text = ArabicText.normalizeDigits(raw)
         let number = #"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?"#
         let amountPatterns = [
-            "(?:مبلغ|مدين|خصم|شراء|سحب|إيداع|ايداع|حوالة|إضافة|اضافة)\\D{0,12}?(" + number + ")",
+            "(?:مبلغ|مدين|خصم|شراء|سحب|إيداع|ايداع|حوالة|إضافة|اضافة|سداد|دفع|مدى|apple pay)\\D{0,15}?(" + number + ")",
             "(" + number + ")\\s*(?:SAR|ر\\.س|ريال)",
             "(?:SAR|ر\\.س|ريال)\\s*(" + number + ")"
         ]
@@ -98,12 +104,27 @@ enum SMSParser {
         }
         guard let amt = amount else { return nil }
 
+        // Extract optional remaining balance reported by Saudi banks.
+        let balancePatterns = [
+            "(?:الرصيد(?:\\s*(?:الحالي|المتاح|المتبقي))?|رصيدك|رصيد الحساب|Balance|Bal)\\s*:?\\s*(?:SAR|ر\\.س|ريال)?\\s*(" + number + ")",
+            "(" + number + ")\\s*(?:SAR|ر\\.س|ريال)?\\s*(?:الرصيد|رصيدك)"
+        ]
+        var remainingBalance: Double? = nil
+        for bp in balancePatterns {
+            if let v = firstCapture(bp, in: text),
+               let b = AmountParser.parse(v), b >= 0 {
+                remainingBalance = b
+                break
+            }
+        }
+
         // A deposit/credit is income, never an expense. An explicit debit
         // word wins if both somehow appear.
-        let debitWords = ["خصم", "شراء", "سحب", "مدين", "دفع"]
-        let incomeWords = ["إيداع", "ايداع", "حوالة واردة", "تم إضافة",
-                           "تمت إضافة", "أضيف", "اضيف", "راتب",
-                           "credited", "deposit"]
+        let debitWords = ["خصم", "شراء", "سحب", "مدين", "دفع", "مدى", "mada",
+                          "apple pay", "ابل باي", "حوالة صادرة", "تحويل صادر", "سداد"]
+        let incomeWords = ["إيداع", "ايداع", "حوالة واردة", "تحويل وارد", "تم إضافة",
+                           "تمت إضافة", "أضيف", "اضيف", "راتب", "استلام",
+                           "إيداع نقدي", "مكافأة", "credited", "deposit"]
         let lowered = text.lowercased()
         let isIncome = incomeWords.contains { lowered.contains($0) }
             && !debitWords.contains { lowered.contains($0) }
@@ -120,7 +141,8 @@ enum SMSParser {
             if let v = firstCapture(pattern, in: text) {
                 var cleaned = v.trimmingCharacters(in: .whitespaces)
                 for cut in [" من حساب", " من بطاقة", " بتاريخ", " في تاريخ",
-                            " رصيد", " مبلغ"] {
+                            " الرصيد المتاح", " الرصيد", " رصيدك", " رصيد",
+                            " متبقي", " مبلغ"] {
                     if let r = cleaned.range(of: cut) {
                         cleaned = String(cleaned[..<r.lowerBound])
                     }
@@ -140,7 +162,8 @@ enum SMSParser {
         // while pasting the exact same message twice is still caught.
         let fp = "sms-" + stableHash(text) + "-\(amt)"
         return SMSResult(amount: amt, merchant: merchant,
-                         fingerprint: fp, isIncome: isIncome)
+                         fingerprint: fp, isIncome: isIncome,
+                         remainingBalance: remainingBalance)
     }
 
     private static func stableHash(_ text: String) -> String {
@@ -301,16 +324,20 @@ enum MusterParser {
 
 enum CategoryClassifier {
     private static let rules: [(keywords: [String], category: String)] = [
-        (["بيك", "قهوة", "كوفي", "مطعم", "مقصف", "برجر", "شاورما",
-          "كافيه", "بيتزا", "ساندويتش", "فطور", "غداء", "عشاء"],
+        (["بيك", "البيك", "قهوة", "كوفي", "مطعم", "مقصف", "برجر", "شاورما",
+          "كافيه", "بيتزا", "ساندويتش", "فطور", "غداء", "عشاء", "هرفي",
+          "ماك", "دانكن", "بارنز", "ستاربكس", "هاف مليون", "بوفية"],
          "مقصف ومطاعم"),
-        (["محطة", "الدريس", "ساسكو", "بنزين", "نفط", "وقود"],
+        (["محطة", "الدريس", "ساسكو", "بنزين", "نفط", "وقود", "أوبر",
+          "كريم", "بترومين", "توصيل"],
          "بنزين ومواصلات"),
         (["حلاق", "مغسلة", "غسيل"], "خدمات"),
-        (["stc", "موبايلي", "زين", "فاتورة", "كهرباء", "مياه"], "فواتير"),
+        (["stc", "موبايلي", "زين", "فاتورة", "كهرباء", "مياه",
+          "ياقوت", "سلام", "جوي"], "فواتير"),
         (["تمارا", "تابي", "قسط", "مخالفة"], "ديون وأقساط"),
-        (["صيدلية", "مستشفى", "عيادة"], "صحة"),
-        (["سوق", "مول", "متجر", "شراء"], "تسوق")
+        (["صيدلية", "النهدي", "الدواء", "مستشفى", "عيادة"], "صحة"),
+        (["سوق", "مول", "متجر", "شراء", "بنده", "الدانوب", "التميمي",
+          "العثيم", "أمازون", "نون", "جرير", "إكسترا"], "تسوق")
     ]
 
     /// Best-guess category from a merchant/note text; "عام" when unsure.

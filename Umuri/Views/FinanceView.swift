@@ -20,12 +20,11 @@ struct FinanceView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    Picker("القسم", selection: $segment) {
-                        Text("نظرة").tag(0)
-                        Text("ديون").tag(1)
-                        Text("السجل").tag(2)
-                    }
-                    .pickerStyle(.segmented)
+                    TacticalSegmentedControl(selection: $segment, options: [
+                        (0, "نظرة"),
+                        (1, "ديون"),
+                        (2, "السجل")
+                    ])
 
                     if segment == 0 {
                         overview
@@ -131,7 +130,23 @@ struct FinanceView: View {
             dueAlerts
             presetsSection
             analysisLink
+            monthlyReportLink
         }
+    }
+
+    private var monthlyReportLink: some View {
+        NavigationLink {
+            MonthlyReportView().environmentObject(store)
+        } label: {
+            HStack {
+                Label("التقرير الشهري والمشاركة", systemImage: "doc.text.magnifyingglass")
+                    .foregroundStyle(DS.beige)
+                Spacer()
+                Image(systemName: "chevron.left").foregroundStyle(DS.muted)
+            }
+            .card(padding: 14)
+        }
+        .buttonStyle(.plain)
     }
 
     private var salaryDayBanner: some View {
@@ -153,13 +168,17 @@ struct FinanceView: View {
     }
 
     private var heroHeadline: some View {
-        Button { detail = .todaySpend } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 3) {
+        let cap = max(data.spendTodayHeadline, 0)
+        let budgetTotal = cap + data.todayExpenses
+        let spentRatio = budgetTotal > 0 ? min(data.todayExpenses / budgetTotal, 1) : 0
+        return Button { detail = .todaySpend } label: {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 4) {
                         Text("تقدر تصرف اليوم").font(.subheadline.weight(.semibold))
                             .foregroundStyle(DS.onHeroMuted)
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(DS.onHeroGold)
                     }
                     Text(Money.fmt(data.spendTodayHeadline,
@@ -167,17 +186,34 @@ struct FinanceView: View {
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(DS.onHero)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .contentTransition(.numericText())
                         .animation(.snappy, value: data.spendTodayHeadline)
-                    Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts))")
-                        .font(.caption).foregroundStyle(DS.onHeroMuted)
+                    Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · \(data.riskLevel.title)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.riskColorOnHero(data.riskLevel))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                Spacer()
+                PrecisionGaugeRing(
+                    progress: max(1 - spentRatio, 0),
+                    tint: DS.riskColorOnHero(data.riskLevel),
+                    size: 72) {
+                    VStack(spacing: 0) {
+                        Text("\(Int((1 - spentRatio) * 100))٪")
+                            .font(.system(.caption, design: .rounded).weight(.bold))
+                            .foregroundStyle(DS.onHero)
+                        Text("متاح")
+                            .font(.system(size: 9))
+                            .foregroundStyle(DS.onHeroMuted)
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .heroCard()
-            .accessibilityLabel("تقدر تصرف اليوم، اضغط للتفصيل")
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .heroCard()
+        .accessibilityLabel("تقدر تصرف اليوم، اضغط للتفصيل")
     }
 
     private var analysisLink: some View {
@@ -425,7 +461,11 @@ struct FinanceAnalysisView: View {
                 .buttonStyle(.plain)
             }
 
-            splitBar
+            SegmentedEnvelopeBar(
+                safe: data.safeAvailable,
+                reserved: data.totalReserved,
+                surplus: data.surplusCarried,
+                total: data.balance)
 
             LazyVGrid(columns: [GridItem(.flexible()),
                                 GridItem(.flexible())], spacing: 12) {
@@ -449,6 +489,10 @@ struct FinanceAnalysisView: View {
                              detail: .billsReserved)
                 reservedLine("مخصصات ادخار", data.sinkingReserved,
                              detail: .sinkingReserved)
+                if data.goalsReserved > 0 {
+                    reservedLine("أهداف ادخار محجوزة", data.goalsReserved,
+                                 detail: .goalsReserved)
+                }
                 if data.manualReservationsTotal > 0 {
                     reservedLine("محجوزات يدوية", data.manualReservationsTotal,
                                  detail: .manualReserved)
@@ -540,9 +584,11 @@ struct FinanceAnalysisView: View {
                                              : (ratio >= 0.8 ? DS.amber
                                                 : DS.muted))
                     }
-                    ProgressView(value: ratio)
-                        .tint(ratio >= 1 ? DS.red
-                              : (ratio >= 0.8 ? DS.amber : DS.emerald))
+                    TacticalProgressBar(
+                        value: ratio,
+                        tint: ratio >= 1 ? DS.red
+                              : (ratio >= 0.8 ? DS.amber : DS.emerald),
+                        threshold: 0.8)
                     if ratio >= 0.8 {
                         Text(ratio >= 1 ? "تجاوزت حد هالفئة هالشهر"
                                         : "وصلت 80٪ من حد هالفئة، خففها")
@@ -778,11 +824,14 @@ struct TransactionsSection: View {
                            message: "كل مصروف أو إيداع أو سداد بيظهر هنا مع زر تراجع.")
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(shown.prefix(50))) { txn in
+                    let displayList = Array(shown.prefix(50))
+                    ForEach(displayList) { txn in
                         HStack(spacing: 12) {
-                            Image(systemName: txn.amount >= 0
-                                  ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                                .foregroundStyle(txn.amount >= 0 ? DS.emerald : DS.orange)
+                            Image(systemName: AppCategories.icon(for: txn.category))
+                                .font(.subheadline)
+                                .foregroundStyle(txn.amount >= 0 ? DS.emerald : DS.gold)
+                                .frame(width: 28, height: 28)
+                                .background(Circle().fill((txn.amount >= 0 ? DS.emerald : DS.gold).opacity(0.12)))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(txn.title).foregroundStyle(DS.beige).lineLimit(1)
                                 Text("\(txn.category) · \(txn.date.formatted(date: .abbreviated, time: .shortened))")
@@ -803,7 +852,9 @@ struct TransactionsSection: View {
                         .padding(.vertical, 9)
                         .contentShape(Rectangle())
                         .onTapGesture { editingTxn = txn }
-                        Divider().overlay(DS.line)
+                        if txn.id != displayList.last?.id {
+                            Divider().overlay(DS.line)
+                        }
                     }
                 }
                 .card(padding: 14)
@@ -838,9 +889,7 @@ struct TxnEditView: View {
     @State private var category = "عام"
     @State private var loaded = false
 
-    private let categories = ["عام", "بنزين ومواصلات", "مقصف ومطاعم", "خدمات",
-                              "محجوزات", "ديون وأقساط", "فواتير", "تحضير الكلية",
-                              "تسوق", "دخل", "تسوية", "ادخار", "صحة"]
+    private let categories = AppCategories.editable
 
     var body: some View {
         financeSheet(title: "تعديل العملية") {

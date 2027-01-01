@@ -12,6 +12,7 @@ struct BotView: View {
     @State private var fullscreen = false
     @State private var configured = false
     @State private var loadProgress: Double = 0
+    @State private var showConverter = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,13 @@ struct BotView: View {
                                     .frame(width: 9, height: 9)
                                 Text(status).font(.caption).foregroundStyle(DS.muted)
                                 Spacer()
+                                Button {
+                                    showConverter = true
+                                } label: {
+                                    Image(systemName: "dollarsign.arrow.circlepath")
+                                        .foregroundStyle(DS.gold)
+                                }
+                                .accessibilityLabel("محول الدولار والريال")
                                 Button {
                                     reloadToken += 1
                                 } label: {
@@ -99,12 +107,16 @@ struct BotView: View {
                 password = Keychain.get("password")
                 configured = !address.isEmpty && !username.isEmpty
             }
+            .sheet(isPresented: $showConverter) {
+                financeSheetWrap(store: store) { CurrencyConverterSheet() }
+            }
         }
     }
 
     private func openInSafari() {
         var raw = store.data.botAddress.trimmingCharacters(in: .whitespaces)
-        if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
+        let lower = raw.lowercased()
+        if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
             raw = "http://" + raw
         }
         if let url = URL(string: raw) {
@@ -152,6 +164,7 @@ struct BotView: View {
             }
             .padding(16)
         }
+        .keyboardDone()
     }
 
     private func field(_ label: String, text: Binding<String>,
@@ -206,7 +219,8 @@ struct BotWebView: UIViewRepresentable {
 
     private func load(_ webView: WKWebView) {
         var raw = address.trimmingCharacters(in: .whitespaces)
-        if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
+        let lower = raw.lowercased()
+        if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
             raw = "http://" + raw
         }
         guard let url = URL(string: raw) else {
@@ -233,7 +247,8 @@ struct BotWebView: UIViewRepresentable {
 
         static func host(of address: String) -> String {
             var raw = address.trimmingCharacters(in: .whitespaces)
-            if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") {
+            let lower = raw.lowercased()
+            if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
                 raw = "http://" + raw
             }
             return URL(string: raw)?.host?.lowercased() ?? ""

@@ -15,14 +15,18 @@ struct MusterView: View {
     private var prepMinutes: Int {
         s.prepTasks.filter { $0.enabled }.reduce(0) { $0 + $1.minutes }
     }
-    private var departureMinutes: Int { s.startMinutes - s.travelMinutes - s.bufferMinutes }
-    private var latestMinutes: Int { s.startMinutes - s.travelMinutes }
+    private var departureMinutes: Int {
+        s.startMinutes - s.effectiveTravelMinutes - s.bufferMinutes
+    }
+    private var latestMinutes: Int {
+        s.startMinutes - s.effectiveTravelMinutes
+    }
     private var wakeMinutes: Int {
         s.wakeManual ? s.manualWakeMinutes : departureMinutes - prepMinutes
     }
     private var musterDate: Date { TimeFmt.nextSaturday(minutes: s.startMinutes) }
     private var departureDate: Date {
-        musterDate.addingTimeInterval(-Double(s.travelMinutes + s.bufferMinutes) * 60)
+        musterDate.addingTimeInterval(-Double(s.effectiveTravelMinutes + s.bufferMinutes) * 60)
     }
 
     var body: some View {
@@ -61,15 +65,26 @@ struct MusterView: View {
                     .monospacedDigit().foregroundStyle(DS.onHeroGold)
             }
             TimelineView(.periodic(from: Date(), by: 30)) { context in
-                VStack(spacing: 4) {
-                    Text("باقي على انطلاقك")
-                        .font(.caption).foregroundStyle(DS.onHeroMuted)
-                    Text(TimeFmt.countdown(to: departureDate, from: context.date))
-                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                        .monospacedDigit().foregroundStyle(DS.onHero)
-                        .contentTransition(.numericText())
+                let remainingSecs = max(departureDate.timeIntervalSince(context.date), 0)
+                let ringProgress = 1.0 - min(remainingSecs / (24 * 3600), 1.0)
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("باقي على انطلاقك")
+                            .font(.caption).foregroundStyle(DS.onHeroMuted)
+                        Text(TimeFmt.countdown(to: departureDate, from: context.date))
+                            .font(.system(.title, design: .rounded).weight(.bold))
+                            .monospacedDigit().foregroundStyle(DS.onHero)
+                            .contentTransition(.numericText())
+                    }
+                    Spacer()
+                    PrecisionGaugeRing(progress: ringProgress,
+                                       tint: DS.onHeroGold,
+                                       size: 68) {
+                        Image(systemName: "car.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(DS.onHeroGold)
+                    }
                 }
-                .frame(maxWidth: .infinity)
             }
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                       spacing: 14) {
@@ -83,6 +98,11 @@ struct MusterView: View {
                           color: DS.riskColorOnHero(.danger), onHero: true)
                 StatBlock(label: "التحضير", value: TimeFmt.twelve(s.startMinutes),
                           color: DS.onHero, onHero: true)
+            }
+            HStack(spacing: 8) {
+                trafficChip("طريق عادي", extra: 0)
+                trafficChip("+15د زحمة", extra: 15)
+                trafficChip("+30د ظرف", extra: 30)
             }
             Button {
                 openMaps()
@@ -100,6 +120,23 @@ struct MusterView: View {
             .buttonStyle(.plain)
         }
         .heroCard()
+    }
+
+    private func trafficChip(_ title: String, extra: Int) -> some View {
+        let active = s.extraTrafficMinutes == extra
+        return Button {
+            Haptics.tap()
+            store.data.muster.extraTrafficMinutes = extra
+            rescheduleNotifications()
+        } label: {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(active ? DS.onHeroGold : DS.onHero.opacity(0.1)))
+                .foregroundStyle(active ? DS.heroDeep : DS.onHeroMuted)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: paste message (no keyboard, first line only)
@@ -245,8 +282,24 @@ struct MusterView: View {
     }
 
     private func openMaps() {
-        let query = s.destinationQuery
-            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let trimmed = s.destinationQuery.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
+            store.showToast("حط وجهة التحضير أول من الإعدادات")
+            return
+        }
+        let query = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        if s.preferredMapsApp == "google",
+           let url = URL(string: "comgooglemaps://?daddr=" + query + "&directionsmode=driving"),
+           UIApplication.shared.canOpenURL(url) {
+            UIApplication.shared.open(url)
+            return
+        }
+        if s.preferredMapsApp == "waze",
+           let url = URL(string: "waze://?q=" + query + "&navigate=yes"),
+           UIApplication.shared.canOpenURL(url) {
+            UIApplication.shared.open(url)
+            return
+        }
         if let url = URL(string: "maps://?daddr=" + query) {
             UIApplication.shared.open(url)
         }
@@ -315,11 +368,12 @@ struct MusterView: View {
         }
         // Preserve the existing window length (e.g. an end time read from
         // the message) instead of overwriting it with start + 30.
-        let duration = max(s.endMinutes - s.startMinutes, 1)
-        store.data.muster.startMinutes = h * 60 + m
-        store.data.muster.endMinutes = h * 60 + m + duration
-        manualText = TimeFmt.hm(h * 60 + m)
-        rescheduleNotifications()
+        let newStart = h * 60 + m
+        if newStart != s.startMinutes {
+            applyMusterTime(start: newStart, end: nil)
+        } else {
+            manualText = TimeFmt.hm(newStart)
+        }
     }
 
     // MARK: plan: wake + prep tasks (folded)
@@ -335,16 +389,15 @@ struct MusterView: View {
                           color: DS.orange)
             }
 
-            Picker("الاستيقاظ", selection: Binding(
+            TacticalSegmentedControl(selection: Binding(
                 get: { s.wakeManual },
                 set: {
                     store.data.muster.wakeManual = $0
                     rescheduleNotifications()
-                })) {
-                Text("استيقاظ تلقائي").tag(false)
-                Text("أصحى الساعة كذا").tag(true)
-            }
-            .pickerStyle(.segmented)
+                }), options: [
+                (false, "استيقاظ تلقائي"),
+                (true, "أصحى الساعة كذا")
+            ])
 
             if s.wakeManual {
                 DatePicker("وقت الاستيقاظ", selection: Binding(
@@ -403,7 +456,8 @@ struct MusterView: View {
     }
 
     private var wakeFeedback: some View {
-        let available = departureMinutes - s.manualWakeMinutes
+        var available = departureMinutes - s.manualWakeMinutes
+        if available < -720 { available += 1440 }
         return Group {
             if available >= prepMinutes {
                 Label("وقتك يكفي مهامك ويزيد \(TimeFmt.duration(available - prepMinutes))",
@@ -485,9 +539,9 @@ struct MusterView: View {
         let sleepMinutes = wakeMinutes - 5 * 90 - 15
         let stages: [(title: String, minutes: Int, icon: String)] = [
             ("النوم المقترح", sleepMinutes, "moon.fill"),
-            ("الاستيقاظ", wakeMinutes, "alarm.fill"),
-            ("بدء التجهيز", wakeMinutes, "checklist"),
+            ("الاستيقاظ والتجهيز", wakeMinutes, "alarm.fill"),
             ("الانطلاق المثالي", departureMinutes, "car.fill"),
+            ("آخر انطلاق", latestMinutes, "exclamationmark.triangle.fill"),
             ("وقت التحضير", s.startMinutes, "shield.lefthalf.filled")
         ]
         return VStack(alignment: .leading, spacing: 12) {
@@ -684,9 +738,9 @@ struct MusterView: View {
         return VStack(alignment: .leading, spacing: 10) {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {
-                    ProgressView(value: s.checklist.isEmpty ? 0
-                                 : Double(done) / Double(s.checklist.count))
-                        .tint(DS.gold)
+                    TacticalProgressBar(value: s.checklist.isEmpty ? 0
+                                        : Double(done) / Double(s.checklist.count),
+                                        tint: DS.gold, height: 7)
                     ForEach(s.checklist) { item in
                         HStack(spacing: 12) {
                             Button {

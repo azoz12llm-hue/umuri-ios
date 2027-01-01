@@ -53,6 +53,15 @@ enum DataFile {
         case corrupted(placeholder: AppData) // file exists, unreadable
     }
 
+    /// File modification stamp + byte size to skip redundant JSON decodes.
+    static func diskStamp() -> String? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        else { return nil }
+        let mod = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        return "\(mod)-\(size)"
+    }
+
     static func loadOutcome() -> LoadOutcome {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else {
@@ -262,6 +271,7 @@ final class Store: ObservableObject {
     /// Non-nil when the saved file was corrupted and saving is blocked.
     @Published var dataWarning: String? = nil
     private var processingBills = false
+    private var lastDiskStamp: String? = nil
 
     init() {
         switch DataFile.loadOutcome() {
@@ -271,6 +281,7 @@ final class Store: ObservableObject {
             data = placeholder
             dataWarning = Self.corruptionWarning()
         }
+        lastDiskStamp = DataFile.diskStamp()
         if dataWarning == nil {
             migrateLegacyRecurring()
             processAutoBills()
@@ -293,6 +304,7 @@ final class Store: ObservableObject {
            cal.isDate(marker, inSameDayAs: lastSaturday) { return }
         var d = data
         for i in d.muster.checklist.indices { d.muster.checklist[i].done = false }
+        d.muster.extraTrafficMinutes = 0
         d.muster.lastChecklistResetSaturday = lastSaturday
         data = d
     }
@@ -310,6 +322,13 @@ final class Store: ObservableObject {
         // Let queued saves land first, then read what is actually on disk
         // (e.g. an expense Siri recorded while the app was in background).
         DataFile.waitForPendingSaves()
+        let stamp = DataFile.diskStamp()
+        if let stamp, stamp == lastDiskStamp, dataWarning == nil {
+            processAutoBills()
+            resetChecklistAfterSaturday()
+            return
+        }
+        lastDiskStamp = stamp
         switch DataFile.loadOutcome() {
         case .fresh:
             return
@@ -422,6 +441,7 @@ final class Store: ObservableObject {
     @discardableResult
     func record(amount: Double, title: String, category: String = "عام",
                 source: String = "حر", fingerprint: String = "",
+                date: Date = Date(),
                 mutate: (inout AppData) -> Void) -> UUID? {
         if dataWarning != nil {
             showToast("الحفظ موقوف: ملف البيانات تالف. استرجع نسخة احتياطية أولاً.")
@@ -430,9 +450,10 @@ final class Store: ObservableObject {
         let before = snapshotString(data)
         var d = data
         mutate(&d)
-        let txn = Txn(amount: amount, title: title, category: category, source: source,
-                      balanceAfter: d.balance, fingerprint: fingerprint,
-                      snapshot: before, afterSnapshot: snapshotString(d))
+        let txn = Txn(date: date, amount: amount, title: title, category: category,
+                      source: source, balanceAfter: d.balance,
+                      fingerprint: fingerprint, snapshot: before,
+                      afterSnapshot: snapshotString(d))
         d.transactions.append(txn)
         // Keep undo snapshots for the last 25 transactions only, so the
         // JSON file does not bloat over time.
@@ -463,16 +484,43 @@ final class Store: ObservableObject {
 
     @discardableResult
     func addExpense(amount: Double, title: String, category: String,
-                    fromCash: Bool = false, fingerprint: String = "") -> UUID? {
+                    fromCash: Bool = false, fingerprint: String = "",
+                    date: Date = Date(), deductWeekend: Bool = true) -> UUID? {
         record(amount: -amount, title: title, category: category,
-               source: fromCash ? "كاش" : "حر", fingerprint: fingerprint) { d in
+               source: fromCash ? "كاش" : "حر", fingerprint: fingerprint,
+               date: date) { d in
             if fromCash {
                 d.cashBalance -= amount
             } else {
                 d.balance -= amount
-                if d.weekendConfigured {
+                if deductWeekend && d.weekendConfigured {
                     d.weekendAllowanceRemaining =
                         max(d.weekendAllowanceRemaining - amount, 0)
+                }
+            }
+        }
+    }
+
+    /// Add money to a savings goal: bank-reserved goals isolate funds inside
+    /// `totalReserved` without altering the bank balance or spending pace.
+    @discardableResult
+    func addGoalContribution(goalId: UUID, amount: Double) -> UUID? {
+        guard amount > 0,
+              let goal = data.goals.first(where: { $0.id == goalId })
+        else { return nil }
+        if goal.isReservedInBank {
+            return record(amount: 0, title: "ادخار محجوز: \(goal.name)",
+                          category: "ادخار", source: "محجوز") { d in
+                if let i = d.goals.firstIndex(where: { $0.id == goalId }) {
+                    d.goals[i].saved += amount
+                }
+            }
+        } else {
+            return record(amount: -amount, title: "تحويل ادخار: \(goal.name)",
+                          category: "ادخار", source: "ادخار") { d in
+                d.balance -= amount
+                if let i = d.goals.firstIndex(where: { $0.id == goalId }) {
+                    d.goals[i].saved += amount
                 }
             }
         }
@@ -498,6 +546,7 @@ final class Store: ObservableObject {
         else { return }
         let txn = data.transactions[idx]
         var d = data
+        let prevBalance = d.balance
         var partial = false
 
         let before = Self.decodeSnapshot(txn.snapshot)
@@ -570,6 +619,13 @@ final class Store: ObservableObject {
             }
         }
 
+        // Keep subsequent transactions' balanceAfter consistent with the undone balance delta.
+        let balDelta = d.balance - prevBalance
+        if abs(balDelta) > 0.0001 && idx + 1 < d.transactions.count {
+            for j in (idx + 1)..<d.transactions.count {
+                d.transactions[j].balanceAfter += balDelta
+            }
+        }
         d.transactions.remove(at: idx)
         data = d
         if toastUndoTxnId == txnId { toastUndoTxnId = nil }
@@ -852,8 +908,7 @@ final class Store: ObservableObject {
             }
         }
         guard let amountText = value("amount"),
-              let amount = AmountParser.parse(amountText),
-              amount > 0 else { return }
+              let amount = AmountParser.parsePositive(amountText) else { return }
         // Ignore an identical link re-delivered within a few seconds.
         let fingerprint = url.absoluteString
         if data.lastDeepLink == fingerprint,

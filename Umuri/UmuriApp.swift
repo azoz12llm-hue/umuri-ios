@@ -38,7 +38,7 @@ struct RootView: View {
             MusterView()
                 .tabItem { Label("التحضير", systemImage: "shield.lefthalf.filled") }
                 .tag(2)
-            BotView().keyboardDone()
+            BotView()
                 .tabItem { Label("البوت", systemImage: "chart.xyaxis.line") }
                 .tag(3)
             MoreView()
@@ -49,12 +49,12 @@ struct RootView: View {
         .toolbarBackground(.visible, for: .tabBar)
         .overlay(alignment: .top) {
             if let toast = store.toastMessage {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(DS.emerald)
+                        .foregroundStyle(DS.onHeroEmerald)
                     Text(toast)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(DS.beige)
+                        .foregroundStyle(DS.onHero)
                         .lineLimit(2)
                     if let undoId = store.toastUndoTxnId {
                         Button("تراجع") {
@@ -63,13 +63,20 @@ struct RootView: View {
                             store.undo(txnId: undoId)
                         }
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(DS.gold)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(DS.onHeroGold.opacity(0.22)))
+                        .foregroundStyle(DS.onHeroGold)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Capsule().fill(DS.surface)
-                    .overlay(Capsule().stroke(DS.line, lineWidth: 1)))
+                .background(
+                    Capsule()
+                        .fill(DS.hero)
+                        .overlay(Capsule().stroke(DS.onHeroGold.opacity(0.5), lineWidth: 0.85))
+                        .shadow(color: DS.heroDeep.opacity(0.35), radius: 10, y: 4)
+                )
                 .padding(.top, 8)
                 .padding(.horizontal, 16)
                 .transition(.move(edge: .top).combined(with: .opacity))

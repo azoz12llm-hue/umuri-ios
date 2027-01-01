@@ -169,5 +169,34 @@ final class SliderRangeTests: XCTestCase {
         XCTAssertEqual(SliderRange.upperBound(value: 800, max: 0), 800)
         XCTAssertEqual(SliderRange.upperBound(value: 0, max: 0), 1)
         XCTAssertEqual(SliderRange.upperBound(value: 300, max: 500), 500)
+        XCTAssertEqual(SliderRange.upperBound(value: .nan, max: .infinity), 1)
+    }
+    func testStepNeverWiderThanRange() {
+        // Payday crash on open: first render salary 0 gave range 0...1
+        // with step 5, wider than the whole range.
+        XCTAssertEqual(SliderRange.safeStep(rangeUpper: 1, preferred: 5), 1)
+        XCTAssertEqual(SliderRange.safeStep(rangeUpper: 500, preferred: 5), 5)
+        XCTAssertEqual(SliderRange.safeStep(rangeUpper: 0, preferred: 5), 1)
+        XCTAssertEqual(SliderRange.safeStep(rangeUpper: .nan, preferred: 5), 1)
+    }
+}
+
+final class AmountSafetyTests: XCTestCase {
+    func testTrimSurvivesNonFiniteAndHuge() {
+        XCTAssertEqual(AmountText.trim(.nan), "0")
+        XCTAssertEqual(AmountText.trim(.infinity), "0")
+        XCTAssertEqual(AmountText.trim(-.infinity), "0")
+        XCTAssertEqual(AmountText.trim(1250), "1250")
+        XCTAssertEqual(AmountText.trim(12.5), "12.5")
+        XCTAssertFalse(AmountText.trim(1e20).isEmpty)
+    }
+    func testMoneyFormatSurvivesNonFinite() {
+        XCTAssertEqual(Money.fmt(.nan), "0 ر.س")
+        XCTAssertEqual(Money.fmt(.infinity), "0 ر.س")
+    }
+    func testParserRejectsOverflow() {
+        XCTAssertNil(AmountParser.parse(String(repeating: "9", count: 400)))
+        XCTAssertNil(AmountParser.parse("9999999999999999"))
+        XCTAssertEqual(AmountParser.parse("1250"), 1250)
     }
 }

@@ -867,7 +867,14 @@ enum SliderRange {
         return min(max(value, 0), max(maxValue, 0))
     }
     static func upperBound(value: Double, max maxValue: Double) -> Double {
-        max(maxValue, value.isFinite ? value : 0, 1)
+        max(maxValue.isFinite ? maxValue : 0, value.isFinite ? value : 0, 1)
+    }
+    /// A step wider than the whole range crashes SwiftUI's Slider, so
+    /// the step never exceeds the range (and is never zero/negative).
+    static func safeStep(rangeUpper: Double, preferred: Double) -> Double {
+        let upper = rangeUpper.isFinite ? max(rangeUpper, 0) : 0
+        guard upper > 0, preferred.isFinite, preferred > 0 else { return 1 }
+        return min(preferred, upper)
     }
 }
 
@@ -888,6 +895,7 @@ enum Money {
     }()
     static func fmt(_ v: Double, hide: Bool = false) -> String {
         if hide { return "••• ر.س" }
+        guard v.isFinite else { return "0 ر.س" }
         let f = v.truncatingRemainder(dividingBy: 1) == 0
             ? wholeFormatter : fractionFormatter
         let s = f.string(from: NSNumber(value: v)) ?? "\(v)"

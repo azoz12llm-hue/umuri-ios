@@ -64,7 +64,8 @@ enum AmountParser {
                 normalized = text.replacingOccurrences(of: ".", with: "")
             }
         }
-        guard let value = Double(normalized) else { return nil }
+        guard let value = Double(normalized), value.isFinite,
+              value <= 1e15 else { return nil }
         return sign * value
     }
 }

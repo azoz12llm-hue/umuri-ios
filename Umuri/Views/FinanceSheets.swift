@@ -161,7 +161,10 @@ struct WhatIfView: View {
                 Slider(value: $amount,
                        in: 0...SliderRange.upperBound(value: amount,
                                                       max: max(data.balance, 500)),
-                       step: 5)
+                       step: SliderRange.safeStep(
+                           rangeUpper: SliderRange.upperBound(
+                               value: amount, max: max(data.balance, 500)),
+                           preferred: 5))
                     .tint(DS.gold)
 
                 compareRow(title: "المتاح للويكند واليوميات",

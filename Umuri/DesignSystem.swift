@@ -255,6 +255,18 @@ enum Haptics {
     }
 }
 
+/// Safe amount-to-text: Int(Double) traps on NaN/inf/huge values, so
+/// only convert inside a range Int64 represents exactly.
+enum AmountText {
+    static func trim(_ v: Double) -> String {
+        guard v.isFinite else { return "0" }
+        if v.truncatingRemainder(dividingBy: 1) == 0, abs(v) <= 1e15 {
+            return String(Int64(v))
+        }
+        return String(v)
+    }
+}
+
 /// Labeled numeric text field bound to a Double (edits as text, commits on submit / focus loss).
 struct AmountField: View {
     let label: String
@@ -292,7 +304,7 @@ struct AmountField: View {
         }
     }
     private func trim(_ v: Double) -> String {
-        v.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(v)) : String(v)
+        AmountText.trim(v)
     }
     private func commit() {
         let clean = text.trimmingCharacters(in: .whitespaces)

@@ -261,16 +261,16 @@ struct PaydayWizardView: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 SectionTitle(title: "توزيع الشهر")
-                sliderRow(title: "دفعات ديون نشطة", value: $debtPayment,
-                          maxValue: max(data.totalActiveDebtRemaining, 1))
+                amountRow(title: "دفعات ديون نشطة", value: $debtPayment,
+                          maxValue: data.totalActiveDebtRemaining)
                 if let first = data.firstPriorityDebt {
                     Text("تبدأ بأولوية: \(first.name) · المتبقي \(Money.fmt(first.remaining, hide: data.hideAmounts))")
                         .font(.caption).foregroundStyle(DS.muted)
                 }
-                sliderRow(title: "ميزانية الويكند واليوميات", value: $weekendBudget,
-                          maxValue: max(salary, 1))
-                sliderRow(title: "مخصص استثمار / أسهم (اختياري)", value: $investment,
-                          maxValue: max(salary, 1))
+                amountRow(title: "ميزانية الويكند واليوميات", value: $weekendBudget,
+                          maxValue: salary)
+                amountRow(title: "مخصص استثمار / أسهم (اختياري)", value: $investment,
+                          maxValue: salary)
             }
             .card()
 
@@ -301,7 +301,11 @@ struct PaydayWizardView: View {
         }
     }
 
-    private func sliderRow(title: String, value: Binding<Double>,
+    // No Slider here on purpose: on first render salary is still 0, so
+    // the range was 0...1 with step 5 (step wider than the whole range),
+    // which crashed the sheet the moment it opened. Amount field plus
+    // quick +/- chips cannot leave a valid range.
+    private func amountRow(title: String, value: Binding<Double>,
                            maxValue: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -310,13 +314,21 @@ struct PaydayWizardView: View {
                 Text(Money.fmt(value.wrappedValue, hide: data.hideAmounts))
                     .font(.headline).monospacedDigit().foregroundStyle(DS.gold)
             }
-            Slider(value: value,
-                   in: 0...SliderRange.upperBound(value: value.wrappedValue,
-                                                  max: maxValue),
-                   step: 5)
-                .tint(DS.gold)
-            AmountField(label: "أو اكتب المبلغ", value: value)
+            AmountField(label: "اكتب المبلغ", value: value)
+            HStack(spacing: 8) {
+                Chip(title: "-100") { adjust(value, by: -100, maxValue: maxValue) }
+                Chip(title: "+50") { adjust(value, by: 50, maxValue: maxValue) }
+                Chip(title: "+100") { adjust(value, by: 100, maxValue: maxValue) }
+                Chip(title: "+500") { adjust(value, by: 500, maxValue: maxValue) }
+                Chip(title: "تصفير") { value.wrappedValue = 0 }
+            }
         }
+    }
+
+    private func adjust(_ value: Binding<Double>, by delta: Double,
+                        maxValue: Double) {
+        let current = value.wrappedValue.isFinite ? value.wrappedValue : 0
+        value.wrappedValue = SliderRange.clamp(current + delta, max: maxValue)
     }
 
     private func approve() {

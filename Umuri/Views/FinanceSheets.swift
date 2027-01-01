@@ -158,7 +158,10 @@ struct WhatIfView: View {
                 Text("جرّب المبلغ وشوف أثره قبل ما تصرف، بدون ما يمس بياناتك.")
                     .font(.subheadline).foregroundStyle(DS.muted)
                 AmountField(label: "المبلغ اللي تفكر فيه", value: $amount)
-                Slider(value: $amount, in: 0...max(data.balance, 500), step: 5)
+                Slider(value: $amount,
+                       in: 0...SliderRange.upperBound(value: amount,
+                                                      max: max(data.balance, 500)),
+                       step: 5)
                     .tint(DS.gold)
 
                 compareRow(title: "المتاح للويكند واليوميات",

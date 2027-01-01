@@ -280,14 +280,24 @@ struct PaydayWizardView: View {
         }
         .onAppear {
             if !loaded {
-                salary = data.salaryAmount
-                weekendBudget = data.defaultMonthlyWeekendBudget
+                salary = SliderRange.clamp(data.salaryAmount,
+                                           max: .greatestFiniteMagnitude)
+                // Weekend default can exceed the salary (or salary can be
+                // zero): an unclamped value above the slider's upper bound
+                // crashed the sheet on open.
+                weekendBudget = SliderRange.clamp(
+                    data.defaultMonthlyWeekendBudget, max: salary)
                 if let first = data.firstPriorityDebt {
-                    debtPayment = min(first.remaining,
-                                      max(data.surplusCarried, 0))
+                    debtPayment = SliderRange.clamp(
+                        min(first.remaining, max(data.surplusCarried, 0)),
+                        max: data.totalActiveDebtRemaining)
                 }
                 loaded = true
             }
+        }
+        .onChange(of: salary) { _, newSalary in
+            weekendBudget = SliderRange.clamp(weekendBudget, max: newSalary)
+            investment = SliderRange.clamp(investment, max: newSalary)
         }
     }
 
@@ -300,7 +310,10 @@ struct PaydayWizardView: View {
                 Text(Money.fmt(value.wrappedValue, hide: data.hideAmounts))
                     .font(.headline).monospacedDigit().foregroundStyle(DS.gold)
             }
-            Slider(value: value, in: 0...max(maxValue, 1), step: 5)
+            Slider(value: value,
+                   in: 0...SliderRange.upperBound(value: value.wrappedValue,
+                                                  max: maxValue),
+                   step: 5)
                 .tint(DS.gold)
             AmountField(label: "أو اكتب المبلغ", value: value)
         }

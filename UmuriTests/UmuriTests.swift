@@ -155,3 +155,19 @@ final class FinanceEngineTests: XCTestCase {
         XCTAssertTrue(data.thursdaySummaryEnabled)
     }
 }
+
+final class SliderRangeTests: XCTestCase {
+    func testValueAboveBoundIsClamped() {
+        // Payday crash: weekend default above a zero/small salary.
+        XCTAssertEqual(SliderRange.clamp(800, max: 0), 0)
+        XCTAssertEqual(SliderRange.clamp(800, max: 500), 500)
+        XCTAssertEqual(SliderRange.clamp(300, max: 500), 300)
+        XCTAssertEqual(SliderRange.clamp(-10, max: 500), 0)
+        XCTAssertEqual(SliderRange.clamp(.nan, max: 500), 0)
+    }
+    func testUpperBoundNeverBelowValue() {
+        XCTAssertEqual(SliderRange.upperBound(value: 800, max: 0), 800)
+        XCTAssertEqual(SliderRange.upperBound(value: 0, max: 0), 1)
+        XCTAssertEqual(SliderRange.upperBound(value: 300, max: 500), 500)
+    }
+}

@@ -858,6 +858,19 @@ enum TimeFmt {
     }
 }
 
+/// Slider safety: SwiftUI crashes when a Slider's value lies outside
+/// its range, so values are clamped to their bound and the upper bound
+/// never sits below the current value.
+enum SliderRange {
+    static func clamp(_ value: Double, max maxValue: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(max(value, 0), max(maxValue, 0))
+    }
+    static func upperBound(value: Double, max maxValue: Double) -> Double {
+        max(maxValue, value.isFinite ? value : 0, 1)
+    }
+}
+
 enum Money {
     private static let wholeFormatter: NumberFormatter = {
         let f = NumberFormatter()

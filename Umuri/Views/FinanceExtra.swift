@@ -29,10 +29,15 @@ struct PrepChecklistView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) var dismiss
     @State private var items: [PrepTemplateItem] = []
+    @State private var selectedIds: Set<String> = []
     @State private var loaded = false
 
+    private var paidIds: Set<String> { Set(store.data.currentWeekPrepPaidItemIds) }
+    private var remainingItems: [PrepTemplateItem] {
+        items.filter { !paidIds.contains($0.id) }
+    }
     private var checkedTotal: Double {
-        items.filter { $0.checked }.reduce(0) { $0 + $1.amount }
+        remainingItems.filter { selectedIds.contains($0.id) }.reduce(0) { $0 + $1.amount }
     }
 
     var body: some View {
@@ -44,38 +49,66 @@ struct PrepChecklistView: View {
                 GoldButton(title: "إنشاء قالب فارغ", icon: "plus") {
                     store.data.prepTemplates = [PrepTemplate(name: "تحضير الكلية الأسبوعي")]
                     items = []
+                    selectedIds = []
                     loaded = true
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     if store.data.prepDoneThisWeek {
-                        Label("تحضير هالأسبوع معتمد ومخصوم من المحجوز",
+                        Label("تحضير هالأسبوع خالص بالكامل",
                               systemImage: "checkmark.seal.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(DS.emerald)
+                    } else if !paidIds.isEmpty {
+                        Label("مدفوع جزئياً · باقي \(Money.fmt(store.data.currentWeekPrepRemaining, hide: store.data.hideAmounts))",
+                              systemImage: "clock.badge.checkmark.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DS.gold)
                     }
-                    Text("علّم على البنود وعدّل أي مبلغ قبل الاعتماد.")
+                    Text("علّم على البنود اللي خلصتها وعدّل أي مبلغ قبل الدفع.")
                         .font(.subheadline).foregroundStyle(DS.muted)
                     ForEach(Array(items.enumerated()), id: \.element.id) { pair in
+                        let isPaid = paidIds.contains(pair.element.id)
+                        let isSelected = selectedIds.contains(pair.element.id)
                         HStack(spacing: 12) {
-                            Button {
-                                items[pair.offset].checked.toggle()
-                                Haptics.tap()
-                            } label: {
-                                Image(systemName: pair.element.checked
-                                      ? "checkmark.square.fill" : "square")
+                            if isPaid {
+                                Image(systemName: "checkmark.seal.fill")
                                     .font(.title2)
-                                    .foregroundStyle(pair.element.checked
-                                                     ? DS.emerald : DS.muted)
+                                    .foregroundStyle(DS.emerald)
+                            } else {
+                                Button {
+                                    if isSelected { selectedIds.remove(pair.element.id) }
+                                    else { selectedIds.insert(pair.element.id) }
+                                    Haptics.tap()
+                                } label: {
+                                    Image(systemName: isSelected
+                                          ? "checkmark.square.fill" : "square")
+                                        .font(.title2)
+                                        .foregroundStyle(isSelected ? DS.emerald : DS.muted)
+                                }
                             }
-                            Text(pair.element.label)
-                                .foregroundStyle(DS.beige)
-                                .lineLimit(2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pair.element.label)
+                                    .foregroundStyle(isPaid ? DS.muted : DS.beige)
+                                    .strikethrough(isPaid)
+                                    .lineLimit(2)
+                                if isPaid {
+                                    Text("تم دفعه هالأسبوع")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(DS.emerald)
+                                }
+                            }
                             Spacer()
-                            AmountField(label: "ريال", value: Binding(
-                                get: { items[pair.offset].amount },
-                                set: { items[pair.offset].amount = $0 }))
-                                .frame(width: 120)
+                            if isPaid {
+                                Text(Money.fmt(pair.element.amount, hide: store.data.hideAmounts))
+                                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                    .foregroundStyle(DS.muted)
+                            } else {
+                                AmountField(label: "ريال", value: Binding(
+                                    get: { items[pair.offset].amount },
+                                    set: { items[pair.offset].amount = $0 }))
+                                    .frame(width: 120)
+                            }
                         }
                         .padding(.vertical, 6)
                         if pair.offset < items.count - 1 {
@@ -93,42 +126,53 @@ struct PrepChecklistView: View {
                 .card()
 
                 GoldButton(title: store.data.prepDoneThisWeek
-                               ? "معتمد هالأسبوع" : "اعتماد التحضير",
-                           icon: "checkmark") { approve() }
-                    .opacity(store.data.prepDoneThisWeek ? 0.45 : 1)
-                    .disabled(store.data.prepDoneThisWeek)
-                Text("بينخصم مجموع المحدد فقط، وينخفض عدد التحضيرات المحجوزة تلقائياً.")
+                               ? "معتمد هالأسبوع" : "دفع المحدد وخصمه",
+                           icon: "checkmark") { approve(deduct: true) }
+                    .opacity(store.data.prepDoneThisWeek || selectedIds.isEmpty ? 0.45 : 1)
+                    .disabled(store.data.prepDoneThisWeek || selectedIds.isEmpty)
+
+                if !store.data.prepDoneThisWeek && !selectedIds.isEmpty {
+                    Button("تعليم المحدد كمدفوع بدون خصم") {
+                        approve(deduct: false)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.gold)
+                }
+
+                Text("تقدر تدفع التحضير على دفعات، والمحجوز ينقص بقدر البنود اللي خلصتها فقط.")
                     .font(.caption).foregroundStyle(DS.muted)
                     .multilineTextAlignment(.center)
             }
         }
         .onAppear {
             if !loaded {
-                items = store.data.prepTemplate?.items ?? []
+                let templateItems = store.data.prepTemplate?.items ?? []
+                items = templateItems
+                let paid = Set(store.data.currentWeekPrepPaidItemIds)
+                selectedIds = Set(templateItems.filter { !paid.contains($0.id) }.map { $0.id })
                 loaded = true
             }
         }
     }
 
-    private func approve() {
-        // Never deduct twice for the same week.
+    private func approve(deduct: Bool) {
         guard !store.data.prepDoneThisWeek else {
-            store.showToast("تحضير هالأسبوع معتمد من قبل، ما خصمنا مرة ثانية")
+            store.showToast("تحضير هالأسبوع مكتمل من قبل")
             return
         }
+        let ids = remainingItems.filter { selectedIds.contains($0.id) }.map { $0.id }
+        guard !ids.isEmpty else { return }
         let total = checkedTotal
         let editedItems = items
-        store.record(amount: -total, title: "تحضير الأسبوع",
-                     category: "تحضير الكلية", source: "محجوز") { d in
-            d.balance -= total
-            if !d.prepTemplates.isEmpty {
-                d.prepTemplates[0].items = editedItems
-            }
-            d.currentWeekPrepCompleted = true
-            d.prepExcludedSunday = DateHelpers.nextSunday()
+        if let txnId = store.payPrepItems(itemIds: ids,
+                                          editedItems: editedItems,
+                                          deductFromBalance: deduct) {
+            let msg = deduct
+                ? "خصمنا \(Money.fmt(total)) للتحضير"
+                : "علّمنا بنود التحضير كمدفوعة بدون خصم"
+            store.showToast(msg, undoTxnId: txnId)
         }
         Haptics.success()
-        store.showToast("اعتمدنا تحضير الأسبوع وخصمنا \(Money.fmt(total))")
         dismiss()
     }
 }
@@ -730,6 +774,10 @@ struct FinanceSettingsSection: View {
     @State private var budgetCategory = "مقصف ومطاعم"
     @State private var budgetLimit: Double = 0
     @State private var spendKey = Keychain.get("spendLinkKey")
+    @State private var geminiKey = Keychain.get("geminiApiKey")
+    @State private var geminiModels: [GeminiModelInfo] = []
+    @State private var geminiStatus = ""
+    @State private var testingGemini = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -783,6 +831,7 @@ struct FinanceSettingsSection: View {
 
             categoryBudgetsCard
             spendLinkCard
+            geminiAdvisorSettingsCard
 
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "النسخ الاحتياطي والاستيراد")
@@ -1003,6 +1052,91 @@ extension FinanceSettingsSection {
                         .font(.caption).foregroundStyle(DS.amber)
                 }
             }
+        }
+        .card()
+    }
+
+    fileprivate var geminiAdvisorSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: "المستشار الذكي (Gemini API)")
+            Text("أدخل مفتاح Google AI Studio لحسابك، ويُحفظ في Keychain جهازك فقط (لا يُصدّر مع النسخ الاحتياطية).")
+                .font(.caption)
+                .foregroundStyle(DS.muted)
+            SecureField("AIza...", text: $geminiKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundStyle(DS.beige)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+                .overlay(RoundedRectangle(cornerRadius: DS.controlRadius).stroke(DS.line, lineWidth: 0.85))
+                .onChange(of: geminiKey) { _, newVal in
+                    Keychain.set(newVal.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 for: "geminiApiKey")
+                }
+
+            Button {
+                let clean = geminiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                Keychain.set(clean, for: "geminiApiKey")
+                testingGemini = true
+                geminiStatus = ""
+                Task {
+                    defer { testingGemini = false }
+                    do {
+                        let list = try await GeminiAdvisor.fetchAvailableModels(apiKey: clean)
+                        geminiModels = list
+                        if store.data.selectedGeminiModel.isEmpty, let best = list.first?.id {
+                            store.data.selectedGeminiModel = best
+                        }
+                        geminiStatus = "تم الاتصال · \(list.count) موديل متاح (الأفضل: \(store.data.selectedGeminiModel))"
+                        Haptics.success()
+                    } catch {
+                        geminiStatus = error.localizedDescription
+                    }
+                }
+            } label: {
+                Label(testingGemini ? "جاري الاتصال..." : "اختبار الاتصال وجلب الموديلات",
+                      systemImage: "sparkles")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DS.gold)
+            }
+            .disabled(testingGemini)
+
+            if !geminiModels.isEmpty {
+                Picker("الموديل المتاح", selection: Binding(
+                    get: { store.data.selectedGeminiModel },
+                    set: { store.data.selectedGeminiModel = $0 })) {
+                    ForEach(geminiModels) { m in
+                        Text(m.id).tag(m.id)
+                    }
+                }
+                .tint(DS.gold)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("معرّف الموديل اليدوي").font(.caption).foregroundStyle(DS.muted)
+                TextField("مثال: gemini-2.5-pro أو اسم موديل Neon/Helium",
+                          text: Binding(
+                            get: { store.data.selectedGeminiModel },
+                            set: { store.data.selectedGeminiModel = $0 }))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.caption.monospaced())
+                    .foregroundStyle(DS.beige)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: DS.controlRadius).fill(DS.surface2))
+            }
+
+            if !geminiStatus.isEmpty {
+                Text(geminiStatus)
+                    .font(.caption)
+                    .foregroundStyle(DS.amber)
+            }
+
+            Button("مسح سجل محادثة المستشار", role: .destructive) {
+                AdvisorChatFile.clear()
+                store.showToast("مسحنا سجل محادثة المستشار")
+            }
+            .font(.subheadline)
         }
         .card()
     }

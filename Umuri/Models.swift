@@ -42,6 +42,10 @@ struct AppData: Codable {
     var car: CarProfile = CarProfile()
     var lastReEntryDismissedDate: Date? = nil
     var usdToSarRate: Double = 3.75
+    // v2.1 — partial weekly prep + Gemini AI model selection.
+    var currentWeekPrepPaidItemIds: [String] = []
+    var currentWeekPrepCycleSaturday: Date? = nil
+    var selectedGeminiModel: String = ""
 
     enum CodingKeys: String, CodingKey {
         case balance, cashBalance, buffer, salaryAmount, salaryDay, hideAmounts
@@ -53,6 +57,7 @@ struct AppData: Codable {
         case displayName, spendLinkKeyEnabled, categoryBudgets
         case thursdaySummaryEnabled
         case car, lastReEntryDismissedDate, usdToSarRate
+        case currentWeekPrepPaidItemIds, currentWeekPrepCycleSaturday, selectedGeminiModel
     }
 }
 
@@ -97,6 +102,9 @@ extension AppData {
         car = (try? c.decodeIfPresent(CarProfile.self, forKey: .car)) ?? CarProfile()
         lastReEntryDismissedDate = (try? c.decodeIfPresent(Date.self, forKey: .lastReEntryDismissedDate)) ?? nil
         usdToSarRate = (try? c.decodeIfPresent(Double.self, forKey: .usdToSarRate)) ?? 3.75
+        currentWeekPrepPaidItemIds = (try? c.decodeIfPresent([String].self, forKey: .currentWeekPrepPaidItemIds)) ?? []
+        currentWeekPrepCycleSaturday = (try? c.decodeIfPresent(Date.self, forKey: .currentWeekPrepCycleSaturday)) ?? nil
+        selectedGeminiModel = (try? c.decodeIfPresent(String.self, forKey: .selectedGeminiModel)) ?? ""
     }
 
     func encode(to encoder: Encoder) throws {
@@ -137,6 +145,9 @@ extension AppData {
         try c.encode(car, forKey: .car)
         try c.encodeIfPresent(lastReEntryDismissedDate, forKey: .lastReEntryDismissedDate)
         try c.encode(usdToSarRate, forKey: .usdToSarRate)
+        try c.encode(currentWeekPrepPaidItemIds, forKey: .currentWeekPrepPaidItemIds)
+        try c.encodeIfPresent(currentWeekPrepCycleSaturday, forKey: .currentWeekPrepCycleSaturday)
+        try c.encode(selectedGeminiModel, forKey: .selectedGeminiModel)
     }
 }
 
@@ -154,6 +165,8 @@ struct FinanceSnapshot: Codable {
     var currentWeekPrepCompleted: Bool? = nil
     var prepExcludedSunday: Date? = nil
     var lastPaydayAt: Date? = nil
+    var currentWeekPrepPaidItemIds: [String]? = nil
+    var currentWeekPrepCycleSaturday: Date? = nil
 }
 
 extension AppData {
@@ -165,7 +178,9 @@ extension AppData {
                         vacationMode: vacationMode,
                         currentWeekPrepCompleted: currentWeekPrepCompleted,
                         prepExcludedSunday: prepExcludedSunday,
-                        lastPaydayAt: lastPaydayAt)
+                        lastPaydayAt: lastPaydayAt,
+                        currentWeekPrepPaidItemIds: currentWeekPrepPaidItemIds,
+                        currentWeekPrepCycleSaturday: currentWeekPrepCycleSaturday)
     }
 }
 
@@ -461,6 +476,15 @@ enum DateHelpers {
         }
         return day
     }
+    /// First Saturday on/after the given day (weekday 7 = Saturday).
+    static func nextSaturdayDate(from now: Date = Date()) -> Date {
+        let cal = Calendar.current
+        var day = cal.startOfDay(for: now)
+        while cal.component(.weekday, from: day) != 7 {
+            day = cal.date(byAdding: .day, value: 1, to: day) ?? day
+        }
+        return day
+    }
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -654,35 +678,75 @@ extension AppData {
         return count
     }
 
-    /// Remaining college preps before salary, excluding one already done.
-    var upcomingPrepCount: Int {
+    /// Saturdays strictly AFTER the current cycle Saturday up to and including salary day.
+    func futureSaturdaysAfterCurrentCycle(from now: Date = Date()) -> Int {
         let cal = Calendar.current
-        var count = saturdaysUntilSalary()
-        if let excluded = prepExcludedSunday {
-            let ex = cal.startOfDay(for: excluded)
-            let limit = cal.date(byAdding: .day, value: 1,
-                                 to: cal.startOfDay(for: nextSalaryDate()))
-                ?? cal.startOfDay(for: nextSalaryDate())
-            if ex >= cal.startOfDay(for: Date()) && ex <= limit {
-                count -= 1
-            }
-        } else if currentWeekPrepCompleted && count > 0 {
-            count -= 1
+        let cycleSat = DateHelpers.nextSaturdayDate(from: now)
+        var day = cal.date(byAdding: .day, value: 1, to: cycleSat) ?? cycleSat
+        let end = cal.startOfDay(for: nextSalaryDate(from: now))
+        var count = 0
+        var guardSteps = 0
+        while day <= end && guardSteps < 70 {
+            if cal.component(.weekday, from: day) == 7 { count += 1 }
+            day = cal.date(byAdding: .day, value: 1, to: day) ?? day
+            guardSteps += 1
         }
-        return max(count, 0)
+        return count
     }
 
-    var prepDoneThisWeek: Bool {
-        if let excluded = prepExcludedSunday {
-            return Calendar.current.startOfDay(for: excluded)
-                >= Calendar.current.startOfDay(for: Date())
+    /// Remaining unpaid amount for the current week's college prep cycle.
+    func currentWeekPrepRemaining(from now: Date = Date()) -> Double {
+        if vacationMode { return 0 }
+        guard let template = prepTemplate, !template.items.isEmpty else { return 0 }
+        let cal = Calendar.current
+        let cycleSat = DateHelpers.nextSaturdayDate(from: now)
+        let salaryEnd = cal.startOfDay(for: nextSalaryDate(from: now))
+        if cycleSat > salaryEnd || currentWeekPrepCompleted { return 0 }
+        // Backward-compat guard for legacy prepExcludedSunday without item-level tracking.
+        if currentWeekPrepPaidItemIds.isEmpty,
+           let excluded = prepExcludedSunday,
+           let sundayAfterCycle = cal.date(byAdding: .day, value: 1, to: cycleSat),
+           cal.isDate(excluded, inSameDayAs: sundayAfterCycle) {
+            return 0
         }
-        return currentWeekPrepCompleted
+        let paid = Set(currentWeekPrepPaidItemIds)
+        return template.items
+            .filter { !paid.contains($0.id) }
+            .reduce(0) { $0 + $1.amount }
+    }
+
+    var currentWeekPrepRemaining: Double { currentWeekPrepRemaining(from: Date()) }
+
+    func upcomingPrepCount(from now: Date = Date()) -> Int {
+        let currentCount = currentWeekPrepRemaining(from: now) > 0.005 ? 1 : 0
+        return currentCount + futureSaturdaysAfterCurrentCycle(from: now)
+    }
+
+    /// Remaining college preps before salary, excluding completed current week.
+    var upcomingPrepCount: Int { upcomingPrepCount(from: Date()) }
+
+    var prepDoneThisWeek: Bool {
+        if currentWeekPrepCompleted { return true }
+        if let template = prepTemplate {
+            if template.items.isEmpty { return true }
+            let paid = Set(currentWeekPrepPaidItemIds)
+            if template.items.allSatisfy({ paid.contains($0.id) }) { return true }
+        }
+        if let excluded = prepExcludedSunday {
+            let cal = Calendar.current
+            let cycleSat = DateHelpers.nextSaturdayDate()
+            if let sundayAfter = cal.date(byAdding: .day, value: 1, to: cycleSat),
+               cal.isDate(excluded, inSameDayAs: sundayAfter) {
+                return true
+            }
+        }
+        return false
     }
 
     var prepReserved: Double {
-        if vacationMode { return 0 }
-        return Double(upcomingPrepCount) * prepTemplateTotal
+        if vacationMode || prepTemplate == nil { return 0 }
+        return currentWeekPrepRemaining
+            + Double(futureSaturdaysAfterCurrentCycle()) * prepTemplateTotal
     }
 
     /// Active non-sinking bills due on/before salary day.
@@ -902,15 +966,72 @@ extension AppData {
                 && cal.isDate($0.date, equalTo: Date(), toGranularity: .month) }
             .reduce(0) { $0 - $1.amount }
     }
+    var weekendBudgetExhausted: Bool {
+        defaultMonthlyWeekendBudget > 0
+            && weekendAllowanceRemaining <= 0.005
+            && netAfterReserved > buffer
+    }
+
+    var heroStatusSummary: String {
+        if weekendBudgetExhausted {
+            if riskLevel == .excellent {
+                return "ميزانية الويكند خالصة · الفائض بالسليم"
+            }
+            return "ميزانية الويكند خالصة · \(riskLevel.title)"
+        }
+        return riskLevel.title
+    }
+
     /// One headline number: what you can spend today, respecting the
-    /// weekend allowance when it is configured.
-    var spendTodayHeadline: Double {
+    /// weekend allowance when configured without trapping at zero when surplus exists.
+    func spendTodayHeadline(on now: Date = Date()) -> Double {
+        if balance <= totalReserved || freeBalance <= 0 { return 0 }
+        if weekendBudgetExhausted {
+            return max(dailyCap, 0)
+        }
         if weekendConfigured {
-            // Both caps apply: inside the safety buffer dailyCap <= 0,
-            // so the headline must be zero, never the weekend cap.
-            return max(min(weekendDailyCap, dailyCap), 0)
+            let weekday = Calendar.current.component(.weekday, from: now)
+            if weekday >= 5 {
+                return min(max(weekendDailyCap, 0), max(freeBalance, 0))
+            }
+            return min(max(dailyCap, 0), max(weekendDailyCap, 0))
         }
         return max(dailyCap, 0)
+    }
+
+    var spendTodayHeadline: Double { spendTodayHeadline(on: Date()) }
+
+    // MARK: Executive Split (Spending Card vs Sub-account)
+
+    var remainingWeekendsCount: Int {
+        max(Int(ceil(Double(remainingWeekendDaysUntilSalary) / 3.0)), 1)
+    }
+
+    var billsDueWithinFourDays: Double {
+        bills.filter { bill in
+            bill.active && !bill.isSinkingFund
+                && !(vacationMode && bill.pauseInVacation)
+                && bill.daysUntilDue <= 4
+        }.reduce(0) { $0 + $1.amount }
+    }
+
+    var thisWeekendSpendingShare: Double {
+        guard safeAvailable > 0 else { return 0 }
+        return min(safeAvailable,
+                   max(weekendAllowanceRemaining / Double(remainingWeekendsCount), 150))
+    }
+
+    var spendingCardAmount: Double {
+        min(max(balance, 0),
+            currentWeekPrepRemaining + billsDueWithinFourDays + thisWeekendSpendingShare)
+    }
+
+    var subAccountAmount: Double {
+        max(balance - spendingCardAmount, 0)
+    }
+
+    var restOfMonthInSubAccount: Double {
+        max(subAccountAmount - max(surplusCarried, 0), 0)
     }
     var monthIncome: Double {
         let cal = Calendar.current
@@ -1546,6 +1667,8 @@ extension FinanceSnapshot {
         currentWeekPrepCompleted = c.value(Bool.self, "currentWeekPrepCompleted")
         prepExcludedSunday = c.value(Date.self, "prepExcludedSunday")
         lastPaydayAt = c.value(Date.self, "lastPaydayAt")
+        currentWeekPrepPaidItemIds = c.value([String].self, "currentWeekPrepPaidItemIds")
+        currentWeekPrepCycleSaturday = c.value(Date.self, "currentWeekPrepCycleSaturday")
     }
 }
 

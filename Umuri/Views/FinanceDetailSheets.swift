@@ -393,9 +393,12 @@ struct FinanceDetailView: View {
                 row("تحضيرات متبقية قبل الراتب", nil,
                     subtitle: "\(data.upcomingPrepCount) تحضير")
                 Divider().overlay(DS.line)
+                row("المتبقي من تحضير هالأسبوع", data.currentWeekPrepRemaining,
+                    color: DS.gold)
+                Divider().overlay(DS.line)
                 row("تكلفة التحضير الواحد (القالب)", data.prepTemplateTotal)
                 Divider().overlay(DS.line)
-                row("المحجوز = العدد × التكلفة", data.prepReserved,
+                row("إجمالي محجوز التحضيرات", data.prepReserved,
                     color: DS.amber, bold: true)
             }
             .card(padding: 14)
@@ -403,11 +406,14 @@ struct FinanceDetailView: View {
                 note("وضع الإجازة مفعّل، فحجز التحضير متوقف والمحجوز صفر مهما كان عدد التحضيرات.")
             }
             if let template = data.prepTemplate, !template.items.isEmpty {
+                let paidIds = Set(data.currentWeekPrepPaidItemIds)
                 sectionTitle("بنود قالب التحضير")
                 VStack(spacing: 0) {
                     ForEach(template.items) { item in
+                        let isPaid = paidIds.contains(item.id)
                         row(item.label, item.amount,
-                            subtitle: item.checked ? nil : "غير معلّم بالقالب")
+                            subtitle: isPaid ? "مدفوع هالأسبوع" : "متبقي لهالأسبوع",
+                            color: isPaid ? DS.emerald : DS.beige)
                         if item.id != template.items.last?.id {
                             Divider().overlay(DS.line)
                         }
@@ -416,7 +422,6 @@ struct FinanceDetailView: View {
                     row("مجموع القالب", template.total, bold: true)
                 }
                 .card(padding: 14)
-                note("المحجوز ينحسب على مجموع بنود القالب كلها.")
             } else {
                 note("ما عندك قالب تحضير ببنود بعد، فتكلفة التحضير صفر.")
             }
@@ -659,9 +664,11 @@ struct FinanceDetailView: View {
                     color: DS.emerald, bold: true)
             }
             .card(padding: 14)
-            note(data.weekendConfigured
-                 ? "الرقم الرئيسي هو الأصغر بين سقفك اليومي وسقف الويكند، عشان ما تاكل ميزانية الويكند بيوم واحد."
-                 : "الرقم الرئيسي هو سقفك اليومي: الحر بعد المحجوز ورصيد الأمان مقسوم على أيام الراتب. فعّل ميزانية ويكند وبيحترمها بعد.")
+            note(data.weekendBudgetExhausted
+                 ? "ميزانية الويكند منتهية، لكن عندك فائض حر بعد الأمان، فالسقف المعروض محسوب من الفائض."
+                 : (data.weekendConfigured
+                    ? "في الويكند (الخميس–السبت) يُحسب سقف الويكند مباشرة بدون تقييده بأيام الدوام بالكلية."
+                    : "الرقم الرئيسي هو سقفك اليومي: الحر بعد المحجوز ورصيد الأمان مقسوم على أيام الراتب."))
         }
     }
 

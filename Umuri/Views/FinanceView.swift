@@ -11,6 +11,8 @@ struct FinanceView: View {
     @State private var showPrep = false
     @State private var showReconcile = false
     @State private var showPayday = false
+    @State private var showAdvisor = false
+    @State private var spendingFund: RecurringBill? = nil
     @State private var editingPresets = false
     @State private var detail: FinanceDetail? = nil
 
@@ -100,6 +102,12 @@ struct FinanceView: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
+            .sheet(isPresented: $showAdvisor) {
+                financeSheetWrap(store: store) { FinanceAdvisorView() }
+            }
+            .sheet(item: $spendingFund) { fund in
+                financeSheetWrap(store: store) { FundSpendView(fund: fund) }
+            }
         }
     }
 
@@ -113,8 +121,36 @@ struct FinanceView: View {
             heroHeadline
             HStack(spacing: 10) {
                 GoldButton(title: "سجّل مصروف", icon: "plus") { showQuickSpend = true }
+                Button {
+                    Haptics.tap()
+                    showAdvisor = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                        Text("المستشار AI")
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                            .fill(DS.hero)
+                            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+                                .stroke(DS.onHeroGold.opacity(0.6), lineWidth: 1))
+                    )
+                    .foregroundStyle(DS.onHeroGold)
+                }
+                .buttonStyle(.plain)
                 quickActions
             }
+            if data.weekendBudgetExhausted {
+                weekendExhaustedBanner
+            }
+            if data.setupDone {
+                executiveSplitCard
+            }
+            completedFundsAlerts
             if let short = data.paceShortfall {
                 Label("بصرفك الحالي بتنزل عن رصيد الأمان بـ \(Money.fmt(short, hide: data.hideAmounts)) قبل الراتب",
                       systemImage: "exclamationmark.triangle.fill")
@@ -131,6 +167,79 @@ struct FinanceView: View {
             presetsSection
             analysisLink
             monthlyReportLink
+        }
+    }
+
+    private var weekendExhaustedBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("ميزانية الويكند خلصت، وعندك فائض حر \(Money.fmt(data.surplusCarried, hide: data.hideAmounts))",
+                  systemImage: "info.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.beige)
+            Button {
+                if let id = store.extendWeekendBudget(by: 150) {
+                    store.showToast("مددنا ميزانية الويكند من الفائض", undoTxnId: id)
+                }
+                Haptics.success()
+            } label: {
+                Text("تمديد ميزانية الويكند (+150 ر.س من الفائض)")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(DS.gold))
+                    .foregroundStyle(DS.onGold)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .noticeCard(padding: 14)
+    }
+
+    private var executiveSplitCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: "الزبدة التنفيذية")
+            HStack(spacing: 12) {
+                StatBlock(
+                    label: "خلّ في بطاقة الصرف لهالويكند",
+                    value: Money.fmt(data.spendingCardAmount, hide: data.hideAmounts),
+                    color: DS.emerald)
+                StatBlock(
+                    label: "اعزل في الحساب الفرعي",
+                    value: Money.fmt(data.subAccountAmount, hide: data.hideAmounts),
+                    color: DS.gold)
+            }
+            Text("منها \(Money.fmt(data.restOfMonthInSubAccount, hide: data.hideAmounts)) لباقي الشهر، و\(Money.fmt(data.surplusCarried, hide: data.hideAmounts)) فائض للديون والأمان.")
+                .font(.caption)
+                .foregroundStyle(DS.muted)
+        }
+        .card(padding: 14)
+    }
+
+    private var completedFundsAlerts: some View {
+        let completed = data.bills.filter {
+            $0.active && $0.isSinkingFund && $0.targetAmount > 0 && $0.savedSoFar >= $0.targetAmount
+        }
+        return Group {
+            ForEach(completed) { fund in
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.title3)
+                        .foregroundStyle(DS.emerald)
+                    Text("اكتمل مخصص \(fund.name) (\(Money.fmt(fund.savedSoFar, hide: data.hideAmounts))) — جاهز للصرف")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.beige)
+                    Spacer()
+                    Button("صرف") {
+                        spendingFund = fund
+                    }
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(DS.gold))
+                    .foregroundStyle(DS.onGold)
+                }
+                .noticeCard(padding: 14)
+            }
         }
     }
 
@@ -190,7 +299,7 @@ struct FinanceView: View {
                         .minimumScaleFactor(0.75)
                         .contentTransition(.numericText())
                         .animation(.snappy, value: data.spendTodayHeadline)
-                    Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · \(data.riskLevel.title)")
+                    Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · \(data.heroStatusSummary)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DS.riskColorOnHero(data.riskLevel))
                 }
@@ -329,12 +438,9 @@ struct FinanceView: View {
                                 GridItem(.flexible())], spacing: 10) {
                 ForEach(data.presets) { preset in
                     Button {
-                        if let txnId = store.addExpense(
-                            amount: preset.amount, title: preset.title,
-                            category: preset.category) {
-                            store.showToast(
-                                "خصمنا \(Money.fmt(preset.amount)) · \(preset.title)",
-                                undoTxnId: txnId)
+                        let res = store.applySmartPreset(preset)
+                        if let txnId = res.txnId {
+                            store.showToast(res.message, undoTxnId: txnId)
                         }
                         Haptics.success()
                     } label: {
@@ -512,7 +618,7 @@ struct FinanceAnalysisView: View {
                              value: data.riskLevel.title,
                              color: DS.riskColor(data.riskLevel))
                 tappableStat(.monthExpenses, label: "مصاريف هالشهر",
-                             value: Money.fmt(data.monthExpenses,
+                             value: Money.fmt(data.monthActualSpending,
                                               hide: data.hideAmounts),
                              color: DS.orange)
             }

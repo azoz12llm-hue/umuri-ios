@@ -284,9 +284,40 @@ final class Store: ObservableObject {
         lastDiskStamp = DataFile.diskStamp()
         if dataWarning == nil {
             migrateLegacyRecurring()
+            syncWeeklyPrepCycle()
             processAutoBills()
             resetChecklistAfterSaturday()
             Notifier.rescheduleAllIfAuthorized(data: data)
+        }
+    }
+
+    /// Resets weekly partial prep tracking automatically once a new Saturday cycle starts.
+    func syncWeeklyPrepCycle(now: Date = Date()) {
+        let cal = Calendar.current
+        let expected = DateHelpers.nextSaturdayDate(from: now)
+        if let current = data.currentWeekPrepCycleSaturday {
+            guard !cal.isDate(current, inSameDayAs: expected) else { return }
+            var d = data
+            d.currentWeekPrepPaidItemIds = []
+            d.currentWeekPrepCompleted = false
+            d.currentWeekPrepCycleSaturday = expected
+            data = d
+        } else {
+            var d = data
+            d.currentWeekPrepCycleSaturday = expected
+            if d.currentWeekPrepCompleted, d.currentWeekPrepPaidItemIds.isEmpty {
+                let matchesLegacy: Bool
+                if let ex = d.prepExcludedSunday,
+                   let sundayAfter = cal.date(byAdding: .day, value: 1, to: expected) {
+                    matchesLegacy = cal.isDate(ex, inSameDayAs: sundayAfter)
+                } else {
+                    matchesLegacy = false
+                }
+                if !matchesLegacy {
+                    d.currentWeekPrepCompleted = false
+                }
+            }
+            data = d
         }
     }
 
@@ -324,6 +355,7 @@ final class Store: ObservableObject {
         DataFile.waitForPendingSaves()
         let stamp = DataFile.diskStamp()
         if let stamp, stamp == lastDiskStamp, dataWarning == nil {
+            syncWeeklyPrepCycle()
             processAutoBills()
             resetChecklistAfterSaturday()
             return
@@ -341,6 +373,7 @@ final class Store: ObservableObject {
                 data = loaded
             }
             migrateLegacyRecurring()
+            syncWeeklyPrepCycle()
             processAutoBills()
             resetChecklistAfterSaturday()
             Notifier.rescheduleAllIfAuthorized(data: data)
@@ -571,6 +604,12 @@ final class Store: ObservableObject {
                 d.currentWeekPrepCompleted = b
                 d.prepExcludedSunday = before.prepExcludedSunday
             }
+            if let bIds = before.currentWeekPrepPaidItemIds,
+               let aIds = after.currentWeekPrepPaidItemIds,
+               d.currentWeekPrepPaidItemIds == aIds {
+                d.currentWeekPrepPaidItemIds = bIds
+                d.currentWeekPrepCycleSaturday = before.currentWeekPrepCycleSaturday
+            }
             if d.lastPaydayAt == after.lastPaydayAt {
                 d.lastPaydayAt = before.lastPaydayAt
             }
@@ -603,6 +642,10 @@ final class Store: ObservableObject {
             if let v = before.currentWeekPrepCompleted {
                 d.currentWeekPrepCompleted = v
             }
+            if let ids = before.currentWeekPrepPaidItemIds {
+                d.currentWeekPrepPaidItemIds = ids
+            }
+            d.currentWeekPrepCycleSaturday = before.currentWeekPrepCycleSaturday
             d.prepExcludedSunday = before.prepExcludedSunday
             d.lastPaydayAt = before.lastPaydayAt
         } else {
@@ -802,13 +845,18 @@ final class Store: ObservableObject {
     /// Pay one bill occurrence now (prompt button or auto engine).
     /// Sinking funds move money into the earmarked pocket instead of
     /// deducting the bank balance twice.
-    func payBill(id: String) {
-        guard let bill = data.bills.first(where: { $0.id == id }) else { return }
+    @discardableResult
+    func payBill(id: String, customAmount: Double? = nil) -> UUID? {
+        guard let bill = data.bills.first(where: { $0.id == id }) else { return nil }
+        let payAmount = (customAmount ?? 0) > 0 ? (customAmount ?? bill.amount) : bill.amount
         if bill.isSinkingFund {
-            record(amount: 0, title: "مخصص: \(bill.name)",
-                   category: "مخصصات", source: "محجوز") { d in
+            return record(amount: 0, title: "مخصص: \(bill.name)",
+                          category: "مخصصات", source: "محجوز") { d in
                 if let i = d.bills.firstIndex(where: { $0.id == id }) {
-                    var saved = d.bills[i].savedSoFar + d.bills[i].amount
+                    if let customAmount, customAmount > 0 {
+                        d.bills[i].amount = customAmount
+                    }
+                    var saved = d.bills[i].savedSoFar + payAmount
                     if d.bills[i].targetAmount > 0 {
                         saved = min(saved, d.bills[i].targetAmount)
                     }
@@ -817,14 +865,98 @@ final class Store: ObservableObject {
                 }
             }
         } else {
-            record(amount: -bill.amount, title: bill.name,
-                   category: "فواتير", source: "فاتورة") { d in
-                d.balance -= bill.amount
+            return record(amount: -payAmount, title: bill.name,
+                          category: "فواتير", source: "فاتورة") { d in
+                d.balance -= payAmount
                 if let i = d.bills.firstIndex(where: { $0.id == id }) {
+                    if let customAmount, customAmount > 0 {
+                        d.bills[i].amount = customAmount
+                    }
                     d.bills[i].nextDueDate = d.bills[i].rolledDueDate()
                 }
             }
         }
+    }
+
+    /// Pay or mark selected weekly prep items without closing remaining items.
+    @discardableResult
+    func payPrepItems(itemIds: [String],
+                      editedItems: [PrepTemplateItem]? = nil,
+                      deductFromBalance: Bool = true,
+                      customAmount: Double? = nil,
+                      titleOverride: String? = nil) -> UUID? {
+        guard !itemIds.isEmpty || editedItems != nil else { return nil }
+        let templateItems = editedItems ?? (data.prepTemplate?.items ?? [])
+        let alreadyPaid = Set(data.currentWeekPrepPaidItemIds)
+        let targetSet = Set(itemIds).subtracting(alreadyPaid)
+        let targets = templateItems.filter { targetSet.contains($0.id) }
+        let computed = targets.reduce(0) { $0 + $1.amount }
+        let amount = customAmount ?? computed
+        let signed = deductFromBalance ? -amount : 0
+        let labelSummary = targets.map { $0.label }.joined(separator: "، ")
+        let txnTitle = titleOverride ?? (labelSummary.isEmpty ? "تحضير الأسبوع" : "تحضير: \(labelSummary)")
+
+        return record(amount: signed, title: txnTitle,
+                      category: "تحضير الكلية", source: "محجوز") { d in
+            if let editedItems, !d.prepTemplates.isEmpty {
+                d.prepTemplates[0].items = editedItems
+            }
+            if deductFromBalance && amount > 0 {
+                d.balance -= amount
+            }
+            for id in targetSet where !d.currentWeekPrepPaidItemIds.contains(id) {
+                d.currentWeekPrepPaidItemIds.append(id)
+            }
+            d.currentWeekPrepCycleSaturday = DateHelpers.nextSaturdayDate()
+            if let items = d.prepTemplates.first?.items, !items.isEmpty {
+                let paidAll = Set(d.currentWeekPrepPaidItemIds)
+                if items.allSatisfy({ paidAll.contains($0.id) }) {
+                    d.currentWeekPrepCompleted = true
+                }
+            }
+        }
+    }
+
+    /// Extend remaining weekend allowance from available surplus without changing bank balance.
+    @discardableResult
+    func extendWeekendBudget(by amount: Double = 150) -> UUID? {
+        let add = min(amount, max(data.surplusCarried, 0))
+        guard add > 0.005 else { return nil }
+        return record(amount: 0, title: "تمديد ميزانية الويكند من الفائض",
+                      category: "تعديل", source: "تعديل") { d in
+            d.weekendAllowanceRemaining += add
+        }
+    }
+
+    /// Smart preset routing: matches unpaid weekly prep items or due bills before falling back to normal expense.
+    func applySmartPreset(_ preset: Preset) -> (txnId: UUID?, message: String) {
+        func matches(_ a: String, _ b: String) -> Bool {
+            let ca = a.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let cb = b.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !ca.isEmpty, !cb.isEmpty else { return false }
+            return ca == cb || ca.contains(cb) || cb.contains(ca)
+        }
+        if !data.vacationMode, let items = data.prepTemplate?.items {
+            let paid = Set(data.currentWeekPrepPaidItemIds)
+            if let item = items.first(where: { !paid.contains($0.id) && matches($0.label, preset.title) }) {
+                let id = payPrepItems(itemIds: [item.id],
+                                      deductFromBalance: true,
+                                      customAmount: preset.amount,
+                                      titleOverride: "تحضير: \(preset.title)")
+                return (id, "سجلنا \(preset.title) من محجوز التحضير (\(Money.fmt(preset.amount)))")
+            }
+        }
+        if let bill = data.bills.first(where: {
+            $0.active && !$0.isSinkingFund
+                && !($0.pauseInVacation && data.vacationMode)
+                && $0.daysUntilDue <= max($0.autoPromptBeforeDays, 7)
+                && matches($0.name, preset.title)
+        }) {
+            let id = payBill(id: bill.id, customAmount: preset.amount)
+            return (id, "سددنا فاتورة \(bill.name) (\(Money.fmt(preset.amount))) ورحّلنا موعدها")
+        }
+        let id = addExpense(amount: preset.amount, title: preset.title, category: preset.category)
+        return (id, "خصمنا \(Money.fmt(preset.amount)) · \(preset.title)")
     }
 
     /// Release this week's prep reservation without deducting anything
@@ -834,6 +966,10 @@ final class Store: ObservableObject {
         if let id = record(amount: 0, title: "تحضير الأسبوع بدون خصم",
                            category: "تحضير الكلية", source: "محجوز", mutate: { d in
             d.currentWeekPrepCompleted = true
+            d.currentWeekPrepCycleSaturday = DateHelpers.nextSaturdayDate()
+            if let items = d.prepTemplates.first?.items {
+                d.currentWeekPrepPaidItemIds = items.map { $0.id }
+            }
             d.prepExcludedSunday = DateHelpers.nextSunday()
         }) {
             showToast("شلنا تحضير الأسبوع من المحجوز", undoTxnId: id)

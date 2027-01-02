@@ -329,3 +329,159 @@ final class V2UpgradeTests: XCTestCase {
         XCTAssertEqual(m.effectiveTravelMinutes, 170)
     }
 }
+
+final class V21FinanceAndAdvisorTests: XCTestCase {
+    private func date(daysFromNow days: Int) -> Date {
+        Calendar.current.date(
+            byAdding: .day, value: days,
+            to: Calendar.current.startOfDay(for: Date())) ?? Date()
+    }
+
+    func testWeekendExhaustedDoesNotZeroHeadlineWithSurplus() {
+        var data = AppData()
+        data.balance = 5000
+        data.buffer = 500
+        data.defaultMonthlyWeekendBudget = 600
+        data.weekendAllowanceRemaining = 0
+        data.salaryDay = Calendar.current.component(.day, from: date(daysFromNow: 20))
+        XCTAssertTrue(data.weekendBudgetExhausted)
+        XCTAssertGreaterThan(data.spendTodayHeadline, 0)
+        XCTAssertTrue(data.heroStatusSummary.contains("ميزانية الويكند خالصة"))
+    }
+
+    func testSundayDoesNotDoubleDeductUpcomingPrepCount() {
+        let cal = Calendar.current
+        // Find a Sunday
+        var sunday = cal.startOfDay(for: Date())
+        while cal.component(.weekday, from: sunday) != 1 {
+            sunday = cal.date(byAdding: .day, value: 1, to: sunday) ?? sunday
+        }
+        var data = AppData()
+        data.salaryDay = cal.component(.day, from: cal.date(byAdding: .day, value: 25, to: sunday) ?? sunday)
+        data.prepTemplates = [PrepTemplate(name: "تحضير", items: [
+            PrepTemplateItem(id: "i1", label: "بنزين", amount: 120)
+        ])]
+        let before = data.upcomingPrepCount(from: sunday)
+        // Mark current week completed via Saturday cycle
+        data.currentWeekPrepPaidItemIds = ["i1"]
+        data.currentWeekPrepCompleted = true
+        let after = data.upcomingPrepCount(from: sunday)
+        XCTAssertEqual(before - after, 1)
+    }
+
+    @MainActor
+    func testPartialPrepReservesOnlyRemainingItemsAndCompletesOnLast() {
+        let store = Store()
+        store.data = AppData()
+        store.data.balance = 2000
+        store.data.salaryDay = Calendar.current.component(.day, from: date(daysFromNow: 18))
+        store.data.prepTemplates = [PrepTemplate(name: "تحضير", items: [
+            PrepTemplateItem(id: "gas", label: "بنزين", amount: 120),
+            PrepTemplateItem(id: "laundry", label: "مغسلة", amount: 25),
+            PrepTemplateItem(id: "canteen", label: "مقصف", amount: 40)
+        ])]
+        let futureCount = store.data.futureSaturdaysAfterCurrentCycle()
+        XCTAssertEqual(store.data.currentWeekPrepRemaining, 185, accuracy: 0.01)
+
+        // Pay 2 of 3 items (120 + 25 = 145)
+        store.payPrepItems(itemIds: ["gas", "laundry"], deductFromBalance: true)
+        XCTAssertEqual(store.data.balance, 1855, accuracy: 0.01)
+        XCTAssertEqual(store.data.currentWeekPrepRemaining, 40, accuracy: 0.01)
+        XCTAssertEqual(store.data.prepReserved, 40 + Double(futureCount) * 185, accuracy: 0.01)
+        XCTAssertFalse(store.data.prepDoneThisWeek)
+
+        // Pay final item (40)
+        store.payPrepItems(itemIds: ["canteen"], deductFromBalance: true)
+        XCTAssertEqual(store.data.currentWeekPrepRemaining, 0, accuracy: 0.01)
+        XCTAssertTrue(store.data.prepDoneThisWeek)
+    }
+
+    func testGeminiLiveContextContainsFinancialSnapshotAndPartialPrep() {
+        var data = AppData()
+        data.balance = 3450
+        data.buffer = 500
+        data.prepTemplates = [PrepTemplate(name: "تحضير", items: [
+            PrepTemplateItem(id: "gas", label: "بنزين", amount: 120),
+            PrepTemplateItem(id: "canteen", label: "مقصف", amount: 40)
+        ])]
+        data.currentWeekPrepPaidItemIds = ["gas"]
+        data.debts = [Debt(name: "تمارا", total: 900)]
+        let ctx = GeminiAdvisor.buildLiveContext(from: data)
+        XCTAssertTrue(ctx.contains("3,450") || ctx.contains("3450"))
+        XCTAssertTrue(ctx.contains("بنزين"))
+        XCTAssertTrue(ctx.contains("مقصف"))
+        XCTAssertTrue(ctx.contains("تمارا"))
+    }
+
+    func testGeminiModelSortingPrioritizesNeonAndHeliumOverFlash() {
+        let models = [
+            GeminiModelInfo(id: "gemini-2.5-flash", displayName: "Flash", description: ""),
+            GeminiModelInfo(id: "gemini-2.5-pro", displayName: "Pro", description: ""),
+            GeminiModelInfo(id: "gemini-helium-preview", displayName: "Helium", description: ""),
+            GeminiModelInfo(id: "gemini-neon-pro", displayName: "Neon", description: "")
+        ]
+        let sorted = GeminiAdvisor.sortModels(models)
+        XCTAssertEqual(sorted.map { $0.id }, [
+            "gemini-neon-pro",
+            "gemini-helium-preview",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash"
+        ])
+    }
+
+    @MainActor
+    func testGeminiFunctionCallParseExecuteAndUndo() throws {
+        let mockJSON = """
+        {
+          "candidates": [{
+            "content": {
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "add_expense",
+                    "args": { "amount": 55, "title": "قهوة المساء", "category": "مقصف ومطاعم" }
+                  }
+                },
+                {
+                  "functionCall": {
+                    "name": "mark_prep_items",
+                    "args": { "itemLabels": ["بنزين"], "deductFromBalance": true }
+                  }
+                }
+              ]
+            }
+          }]
+        }
+        """
+        let turn = try GeminiAdvisor.parseResponseData(Data(mockJSON.utf8))
+        XCTAssertEqual(turn.functionCalls.count, 2)
+
+        let store = Store()
+        store.data = AppData()
+        store.data.balance = 1000
+        store.data.prepTemplates = [PrepTemplate(name: "تحضير", items: [
+            PrepTemplateItem(id: "gas", label: "بنزين", amount: 120),
+            PrepTemplateItem(id: "canteen", label: "مقصف", amount: 40)
+        ])]
+
+        let res1 = GeminiAdvisor.executeTool(
+            name: turn.functionCalls[0].name,
+            args: turn.functionCalls[0].args,
+            store: store)
+        let res2 = GeminiAdvisor.executeTool(
+            name: turn.functionCalls[1].name,
+            args: turn.functionCalls[1].args,
+            store: store)
+
+        XCTAssertEqual(res1.result["ok"] as? Bool, true)
+        XCTAssertEqual(res2.result["ok"] as? Bool, true)
+        XCTAssertEqual(store.data.balance, 825, accuracy: 0.01)
+        XCTAssertEqual(store.data.currentWeekPrepRemaining, 40, accuracy: 0.01)
+
+        // Undo both executed actions and confirm exact restoration
+        if let id2 = res2.action?.txnId { store.undo(txnId: id2) }
+        if let id1 = res1.action?.txnId { store.undo(txnId: id1) }
+        XCTAssertEqual(store.data.balance, 1000, accuracy: 0.01)
+        XCTAssertEqual(store.data.currentWeekPrepRemaining, 160, accuracy: 0.01)
+    }
+}

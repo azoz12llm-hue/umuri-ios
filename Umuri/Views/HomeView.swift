@@ -140,7 +140,7 @@ struct HomeView: View {
                             Circle()
                                 .fill(DS.riskColorOnHero(data.riskLevel))
                                 .frame(width: 7, height: 7)
-                            Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · \(data.riskLevel.title)")
+                            Text("صرفت اليوم \(Money.fmt(data.todayExpenses, hide: data.hideAmounts)) · \(data.heroStatusSummary)")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(DS.riskColorOnHero(data.riskLevel))
                         }
